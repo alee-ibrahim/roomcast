@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CODE_RE, freeCode, newQrSecret, qrUrl, removeViewers } from "../channels.ts";
 import { type AppEnv, type Deps, audit } from "../context.ts";
 import type { MachineRow, ViewerStatsRow } from "../db.ts";
+import { lkRoom, sourceIdentity } from "../livekit.ts";
 import { randomToken, sha256 } from "../tokens.ts";
 import { requireAdmin } from "./auth.ts";
 
@@ -180,6 +181,8 @@ export function adminRoutes(deps: Deps) {
       const t = (await db.query<{ publish_into: string | null }>("select publish_into from machines where id = $1", [b.publishInto])).rows[0];
       if (!t || b.publishInto === id || t.publish_into) return c.json({ error: "bad_target" }, 400);
     }
+    // Where this machine (and the machines taking it over) publish before the change.
+    const before = await homes(id);
     try {
       const m = (
         await db.query<MachineRow>(
@@ -206,6 +209,12 @@ export function adminRoutes(deps: Deps) {
       ).rows[0];
       if (!m) return c.json({ error: "not_found" }, 404);
       await audit(db, c.get("admin").email, "machine.update", m.id, b);
+      // A new link or takeover target moves the LiveKit room a sender publishes into: disconnect the old sessions so
+      // the senders reconnect (they always re-publish with fresh tokens) under the new name.
+      const after = await homes(id);
+      for (const [code, room] of before) {
+        if (after.get(code) !== room) await relay.removeParticipant(room, sourceIdentity(code)).catch(() => undefined);
+      }
       await live.refresh();
       return c.json(machineJson(m));
     } catch (err) {
@@ -213,6 +222,19 @@ export function adminRoutes(deps: Deps) {
       throw err;
     }
   });
+
+  /** code -> LiveKit room it publishes into, for a machine and the machines that take it over. */
+  async function homes(id: string): Promise<Map<string, string>> {
+    const rows = (
+      await db.query<{ code: string; home: string }>(
+        `select m.code, coalesce(t.code, m.code) as home
+           from machines m left join machines t on t.id = m.publish_into
+          where m.id = $1 or m.publish_into = $1`,
+        [id],
+      )
+    ).rows;
+    return new Map(rows.map((r) => [r.code, lkRoom(r.home)]));
+  }
 
   app.delete("/machines/:id", async (c) => {
     const m = (
