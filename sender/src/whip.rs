@@ -81,6 +81,9 @@ impl Drop for Publisher {
 
 static CRYPTO: Once = Once::new();
 
+/// How long a connected relay may stay completely silent before the session is torn down and re-established.
+const RELAY_SILENCE: Duration = Duration::from_secs(10);
+
 /// The local address the OS would use to reach `host` (used for our ICE host candidate).
 fn local_ip_towards(server_url: &str) -> Result<IpAddr> {
     let rest = server_url.split("://").nth(1).unwrap_or(server_url);
@@ -187,6 +190,7 @@ fn run(
     let mut buf = vec![0u8; 2000];
     let local = socket.local_addr()?;
     let started = Instant::now();
+    let mut last_rx = Instant::now();
     let request_all = || keyframe_request.iter().for_each(|k| k.store(true, Ordering::Relaxed));
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -195,6 +199,12 @@ fn run(
         }
         if !connected.load(Ordering::Relaxed) && started.elapsed() > Duration::from_secs(15) {
             bail!("could not connect to the relay (UDP 7882 / TCP 7881 blocked?)");
+        }
+        // Watchdog: a connected relay answers STUN consent checks and sends RTCP every second or so. If nothing at
+        // all arrives for RELAY_SILENCE (relay restarted, network gone), str0m may never report a disconnect; tear
+        // down so the pipeline reconnects with backoff and the tray shows "Retrying".
+        if connected.load(Ordering::Relaxed) && last_rx.elapsed() > RELAY_SILENCE {
+            bail!("relay not responding (nothing received for {} s)", RELAY_SILENCE.as_secs());
         }
 
         // Hand queued frames to str0m (it packetises and paces them).
@@ -251,15 +261,18 @@ fn run(
             .max(Duration::from_millis(1));
         socket.set_read_timeout(Some(wait))?;
         let input = match socket.recv_from(&mut buf) {
-            Ok((n, source)) => Input::Receive(
-                Instant::now(),
-                Receive {
-                    proto: Protocol::Udp,
-                    source,
-                    destination: local,
-                    contents: buf[..n].try_into().map_err(|e| anyhow!("datagram: {e:?}"))?,
-                },
-            ),
+            Ok((n, source)) => {
+                last_rx = Instant::now();
+                Input::Receive(
+                    Instant::now(),
+                    Receive {
+                        proto: Protocol::Udp,
+                        source,
+                        destination: local,
+                        contents: buf[..n].try_into().map_err(|e| anyhow!("datagram: {e:?}"))?,
+                    },
+                )
+            }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::ConnectionReset) => {
                 Input::Timeout(Instant::now())
             }
