@@ -10,7 +10,17 @@ const cfg = loadConfig();
 const db = createDb(cfg.DATABASE_URL);
 await migrate(db);
 
-const relay = cfg.DEMO_MEDIA ? new DemoRelay() : new LiveKit(cfg);
+const relay = cfg.DEMO_MEDIA
+  ? new DemoRelay(async () =>
+      (
+        await db.query<{ code: string; home: string; viewers: number }>(
+          `select m.code, coalesce(t.code, m.code) as home, coalesce((m.stats->>'demoViewers')::int, 0) as viewers
+             from machines m left join machines t on t.id = m.publish_into
+            where m.revoked_at is null and m.stats->>'status' = 'Sharing'`,
+        )
+      ).rows,
+    )
+  : new LiveKit(cfg);
 const live = new LiveState(db, relay);
 live.start();
 

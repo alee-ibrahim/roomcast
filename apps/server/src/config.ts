@@ -19,6 +19,8 @@ const schema = z.object({
   LIVEKIT_PUBLIC_URL: z.string().optional(),
   LIVEKIT_API_KEY: z.string().min(3),
   LIVEKIT_API_SECRET: z.string().min(32),
+  /** Lets tray apps register themselves (setting enroll_key in their config) instead of an admin adding each one. */
+  ENROLL_KEY: z.string().min(16).optional(),
   ADMIN_EMAIL: z.string().optional(),
   ADMIN_PASSWORD: z.string().optional(),
   OIDC_ISSUER: z.string().optional(),
@@ -34,8 +36,8 @@ const schema = z.object({
   /** Rolling (time-window HMAC) QR codes. Default: off in local mode, on in cloud mode. */
   QR_ROTATION: z.stringbool().optional(),
   /** Cloud mode with rolling QR: a viewer's access lasts while the room is in use and ends only after the room
-   *  has had no live source for this many hours. */
-  ROOM_IDLE_EXPIRY_HOURS: z.coerce.number().positive().default(12),
+   *  has shown nothing live for this many hours. */
+  CHANNEL_IDLE_EXPIRY_HOURS: z.coerce.number().positive().default(12),
   QR_WINDOW_SECONDS: z.coerce.number().int().min(10).max(300).default(30),
   /** Trust X-Forwarded-For (behind a reverse proxy / tunnel). */
   TRUST_PROXY: z.stringbool().default(true),

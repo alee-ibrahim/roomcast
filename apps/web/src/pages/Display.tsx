@@ -4,15 +4,15 @@ import { useParams } from "react-router";
 import { QrCode } from "@/components/qr-code";
 
 interface DisplayQr {
-  room: { name: string; slug: string };
+  channel: { name: string; code: string };
   url: string;
   rotating: boolean;
   expiresIn: number | null;
 }
 
-/** Full-screen QR for an entrance tablet: /display/<room>#<display key>. Refreshes with the rolling window. */
+/** Full-screen QR for an entrance tablet: /display/<code>#<display key>. Refreshes with the rolling window. */
 export function DisplayPage() {
-  const { slug = "" } = useParams();
+  const { code: slug = "" } = useParams();
   const [qr, setQr] = useState<DisplayQr | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -41,7 +41,7 @@ export function DisplayPage() {
       <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background p-6 text-center">
         <KeyRoundIcon className="size-8 text-muted-foreground" />
         <h1 className="text-lg font-semibold">Display link not valid</h1>
-        <p className="max-w-sm text-sm text-muted-foreground">Open the display link from the room page in the admin again.</p>
+        <p className="max-w-sm text-sm text-muted-foreground">Open the display link from the machine page in the admin again.</p>
       </div>
     );
   }
@@ -49,11 +49,11 @@ export function DisplayPage() {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-white p-6 text-center text-black landscape:flex-row landscape:gap-12">
       <div className="w-[min(80vw,70vh)] landscape:w-[min(45vw,80vh)]">
-        {qr && <QrCode value={qr.url} label={`QR code for ${qr.room.name}`} />}
+        {qr && <QrCode value={qr.url} label={`QR code for ${qr.channel.name}`} />}
       </div>
       <div className="flex max-w-md flex-col gap-2 landscape:text-left">
         <p className="text-sm font-medium tracking-wide text-neutral-500 uppercase">Watch on your phone</p>
-        <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">{qr?.room.name ?? "…"}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">{qr?.channel.name ?? "…"}</h1>
         <p className="text-base text-neutral-600 md:text-xl">Scan with your camera to see the screen up close.</p>
       </div>
     </div>

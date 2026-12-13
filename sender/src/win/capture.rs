@@ -6,6 +6,7 @@ use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::HMONITOR;
@@ -29,6 +30,24 @@ impl Capture {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         let item: GraphicsCaptureItem =
             unsafe { interop.CreateForMonitor(monitor) }.context("capture item for the display")?;
+        Self::start_item(gpu, item, fps, on_frame)
+    }
+
+    /// Starts capturing one window (follows it when it moves; a resize restarts the stream).
+    pub fn start_window<F>(gpu: &Gpu, hwnd: HWND, fps: u32, on_frame: F) -> Result<Self>
+    where
+        F: Fn(&ID3D11Texture2D) + Send + Sync + 'static,
+    {
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        let item: GraphicsCaptureItem =
+            unsafe { interop.CreateForWindow(hwnd) }.context("capture item for the window")?;
+        Self::start_item(gpu, item, fps, on_frame)
+    }
+
+    fn start_item<F>(gpu: &Gpu, item: GraphicsCaptureItem, fps: u32, on_frame: F) -> Result<Self>
+    where
+        F: Fn(&ID3D11Texture2D) + Send + Sync + 'static,
+    {
         let size = item.Size()?;
 
         let dxgi: IDXGIDevice = gpu.device.cast()?;

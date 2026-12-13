@@ -106,3 +106,29 @@ pub fn open(path: &Path) {
         );
     }
 }
+
+/// Puts text on the clipboard (CF_UNICODETEXT).
+pub fn copy_text(text: &str) -> Result<()> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        OpenClipboard(None).context("open clipboard")?;
+        let result = (|| -> Result<()> {
+            EmptyClipboard()?;
+            let mem = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
+            let ptr = GlobalLock(mem) as *mut u16;
+            if ptr.is_null() {
+                anyhow::bail!("GlobalLock failed");
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+            let _ = GlobalUnlock(mem);
+            SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0)))?;
+            Ok(())
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}

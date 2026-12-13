@@ -27,6 +27,10 @@ static QR: Mutex<Option<QrState>> = Mutex::new(None);
 
 const QR_CLASS: PCWSTR = w!("roomcast-qr-overlay");
 const PATTERN_CLASS: PCWSTR = w!("roomcast-pattern-overlay");
+const PILL_CLASS: PCWSTR = w!("roomcast-live-pill");
+
+/// Text of the LIVE indicator ("LIVE · 12 watching").
+static PILL_TEXT: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
 fn now_server_ms() -> u64 {
     (crate::api::now_ms() + CLOCK_OFFSET_MS.load(Ordering::Relaxed)).max(0) as u64
@@ -139,12 +143,58 @@ unsafe extern "system" fn pattern_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
     }
 }
 
+unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            unsafe {
+                let mut ps = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                let mut rc = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rc);
+                let red = CreateSolidBrush(COLORREF(0x0026_26dc)); // BGR: #dc2626
+                FillRect(hdc, &rc, red);
+                let font = CreateFontW(
+                    ((rc.bottom - rc.top) as f32 * 0.5) as i32,
+                    0,
+                    0,
+                    0,
+                    FW_SEMIBOLD.0 as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET,
+                    OUT_DEFAULT_PRECIS,
+                    CLIP_DEFAULT_PRECIS,
+                    CLEARTYPE_QUALITY,
+                    (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
+                    w!("Segoe UI"),
+                );
+                let old = SelectObject(hdc, font.into());
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, COLORREF(0x00ff_ffff));
+                let mut text = PILL_TEXT.lock().map(|t| t.clone()).unwrap_or_default();
+                if !text.is_empty() {
+                    DrawTextW(hdc, &mut text, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                SelectObject(hdc, old);
+                let _ = DeleteObject(font.into());
+                let _ = DeleteObject(red.into());
+                let _ = EndPaint(hwnd, &ps);
+            }
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
 pub fn register_classes() {
     unsafe {
         let instance = GetModuleHandleW(None).unwrap_or_default();
         for (name, proc) in [
             (QR_CLASS, qr_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT),
             (PATTERN_CLASS, pattern_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT),
+            (PILL_CLASS, pill_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT),
         ] {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc),
@@ -294,4 +344,61 @@ impl Drop for PatternOverlay {
             let _ = DestroyWindow(self.hwnd);
         }
     }
+}
+
+/// "LIVE · N watching" pill in the top corner of the shared area, so presenters always know they are live.
+/// Excluded from capture like the QR code.
+pub struct LivePill {
+    hwnd: HWND,
+    text: String,
+}
+
+impl LivePill {
+    pub fn show(area: RECT) -> Option<Self> {
+        let (aw, ah) = (area.right - area.left, area.bottom - area.top);
+        let h = ((aw.min(ah) as f64) * 0.045).clamp(26.0, 56.0) as i32;
+        let w = h * 6;
+        let margin = (aw.min(ah) as f64 * 0.02) as i32;
+        let rect = RECT {
+            left: area.right - margin - w,
+            top: area.top + margin,
+            right: area.right - margin,
+            bottom: area.top + margin + h,
+        };
+        let hwnd = create(PILL_CLASS, rect, true)?;
+        Some(Self { hwnd, text: String::new() })
+    }
+
+    pub fn set_text(&mut self, text: &str) {
+        if text != self.text {
+            if let Ok(mut t) = PILL_TEXT.lock() {
+                *t = text.encode_utf16().collect();
+            }
+            self.text = text.to_string();
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
+    }
+
+    pub fn raise(&self) {
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
+impl Drop for LivePill {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+/// Screen rectangle of a window (for overlays on a shared window).
+pub fn window_rect(hwnd: isize) -> Option<RECT> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(HWND(hwnd as _), &mut r) }.ok()?;
+    Some(r)
 }

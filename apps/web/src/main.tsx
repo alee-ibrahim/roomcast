@@ -4,12 +4,11 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 import { Toaster } from "sonner";
 import "./index.css";
-import { DevicesPage } from "./pages/admin/Devices";
 import { LoginPage } from "./pages/admin/Login";
+import { MachineDetailPage } from "./pages/admin/MachineDetail";
+import { MachinesPage } from "./pages/admin/Machines";
 import { OverviewPage } from "./pages/admin/Overview";
-import { RoomDetailPage } from "./pages/admin/RoomDetail";
-import { RoomsPage } from "./pages/admin/Rooms";
-import { SessionsPage } from "./pages/admin/Sessions";
+import { ViewersPage } from "./pages/admin/Viewers";
 import { DisplayPage } from "./pages/Display";
 import { HomePage } from "./pages/Home";
 import { ViewerPage } from "./pages/Viewer";
@@ -24,14 +23,13 @@ createRoot(document.getElementById("root")!).render(
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<HomePage />} />
-          <Route path="/r/:slug" element={<ViewerPage />} />
-          <Route path="/display/:slug" element={<DisplayPage />} />
+          <Route path="/s/:code" element={<ViewerPage />} />
+          <Route path="/display/:code" element={<DisplayPage />} />
           <Route path="/admin/login" element={<LoginPage />} />
           <Route path="/admin" element={<OverviewPage />} />
-          <Route path="/admin/rooms" element={<RoomsPage />} />
-          <Route path="/admin/rooms/:id" element={<RoomDetailPage />} />
-          <Route path="/admin/devices" element={<DevicesPage />} />
-          <Route path="/admin/sessions" element={<SessionsPage />} />
+          <Route path="/admin/machines" element={<MachinesPage />} />
+          <Route path="/admin/machines/:id" element={<MachineDetailPage />} />
+          <Route path="/admin/viewers" element={<ViewersPage />} />
           <Route path="*" element={<HomePage />} />
         </Routes>
       </BrowserRouter>

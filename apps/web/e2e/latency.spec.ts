@@ -12,7 +12,7 @@ import { type Browser, type BrowserContext, type Page, test } from "@playwright/
  * - Network impairment: tc netem on the loopback interface (all traffic goes over lo with host networking).
  */
 
-const ROOM = process.env.ROOM ?? "main-hall";
+const CHANNEL = process.env.CHANNEL ?? "hall-pc";
 const TOKEN = process.env.SEED_DEVICE_TOKEN ?? "";
 const OUT = process.env.RESULTS_DIR ?? "latency-results";
 const MEASURE_S = Number(process.env.MEASURE_SECONDS ?? 25);
@@ -58,7 +58,7 @@ async function startPublisher(browser: Browser): Promise<{ ctx: BrowserContext; 
   const page = await ctx.newPage();
   await page.goto("/");
   const codec = await page.evaluate(
-    async ({ room, token }) => {
+    async ({ token }) => {
       // Same layout as src/lib/barcode.ts (kept inline: this runs in the page).
       const CELLS = 52;
       const cellsFor = (ms: number) => {
@@ -123,7 +123,7 @@ async function startPublisher(browser: Browser): Promise<{ ctx: BrowserContext; 
         const t = setTimeout(r, 2000);
         pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && (clearTimeout(t), r()));
       });
-      const res = await fetch(`/api/ingest/${room}/laptop/whip`, {
+      const res = await fetch("/api/ingest/whip", {
         method: "POST",
         headers: { "content-type": "application/sdp", authorization: `Bearer ${token}` },
         body: pc.localDescription!.sdp,
@@ -133,7 +133,7 @@ async function startPublisher(browser: Browser): Promise<{ ctx: BrowserContext; 
       (window as unknown as { __pub: RTCPeerConnection }).__pub = pc;
       return chosen;
     },
-    { room: ROOM, token: TOKEN },
+    { token: TOKEN },
   );
   return { ctx, page, codec };
 }
@@ -154,7 +154,7 @@ function startLoad(name: string, count: number, seconds: number): ChildProcess |
       "--api-secret",
       LK_SECRET,
       "--room",
-      ROOM,
+      `c-${CHANNEL}`,
       "--subscribers",
       String(count),
       "--video-publishers",
@@ -217,7 +217,7 @@ test("latency and load", async ({ browser }) => {
       for (let i = 0; i < MEASURING; i++) {
         const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
         const page = await ctx.newPage();
-        await page.goto(`/r/${ROOM}?diag=1`);
+        await page.goto(`/s/${CHANNEL}?diag=1`);
         viewers.push({ ctx, page });
       }
       await new Promise((r) => setTimeout(r, WARMUP_S * 1000));
@@ -257,6 +257,7 @@ test("latency and load", async ({ browser }) => {
   }
   await pub.ctx.close();
 
+  const sampled = results.some((r) => (r.latencySamples as number) > 0);
   writeFileSync(`${OUT}/report.json`, JSON.stringify({ publisherCodec: pub.codec, measureSeconds: MEASURE_S, results }, null, 2));
   const rows = results.map(
     (r) =>
@@ -279,4 +280,5 @@ test("latency and load", async ({ browser }) => {
   ].join("\n");
   writeFileSync(`${OUT}/report.md`, md);
   console.log(`\n${md}`);
+  if (!sampled) throw new Error("no latency samples: the viewers never played the stream (see stack.log)");
 });

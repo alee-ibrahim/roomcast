@@ -5,22 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Source {
-    Laptop,
-    Pc,
-}
-
-impl Source {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Source::Laptop => "laptop",
-            Source::Pc => "pc",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Region {
     pub x: i32,
     pub y: i32,
@@ -41,21 +25,24 @@ pub enum Corner {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Base URL of the roomcast app, e.g. https://cast.example.org
+    /// Base URL of the roomcast server, e.g. https://cast.example.org
     pub server_url: String,
-    /// Room address (slug), e.g. main-hall
-    pub room: String,
-    /// laptop or pc
-    pub source: Source,
-    /// Device token from the admin (Room -> Senders -> Add)
+    /// Machine token from the admin (Machines -> Add machine). Leave empty when using `enroll_key`.
+    #[serde(default)]
     pub device_token: String,
-    /// Display number as Windows numbers them (1 = first), or 0 for the primary display
+    /// The server's ENROLL_KEY: the tray app registers itself on first start and stores its token here.
+    #[serde(default)]
+    pub enroll_key: Option<String>,
+    /// Name shown in the admin when enrolling (default: the computer name)
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Display for always-on mode and the default for "Share": 1, 2, ... as numbered in Windows; 0 = primary
     #[serde(default)]
     pub display: u32,
-    /// Part of that display to capture, in its pixels (default: the whole display)
+    /// Part of that display to capture, in its pixels (always-on mode / "Share region")
     #[serde(default)]
     pub region: Option<Region>,
-    /// Encoded size; 0 = the region's size, scaled so the long side is at most 1920
+    /// Encoded size of the top layer; 0 = the captured size, scaled so the long side is at most 1920
     #[serde(default)]
     pub width: u32,
     #[serde(default)]
@@ -68,18 +55,18 @@ pub struct Config {
     /// Also send 720p and 360p layers so each phone gets what its connection can take
     #[serde(default = "yes")]
     pub simulcast: bool,
-    /// Show the QR code on the captured display (never part of the stream)
+    /// Show the QR code on the shared screen while sharing (never part of the stream)
     #[serde(default = "yes")]
     pub qr_overlay: bool,
     #[serde(default)]
     pub qr_corner: Corner,
-    /// QR size as a percentage of the display's shorter side
+    /// QR size as a percentage of the shared area's shorter side
     #[serde(default = "default_qr_size")]
     pub qr_size_percent: u32,
     /// Start with Windows
     #[serde(default = "yes")]
     pub autostart: bool,
-    /// DXGI GPU thread priority for our own device, -7..7; negative = yield to the show
+    /// DXGI GPU thread priority for our own device, -7..7; negative = yield to everything else on the GPU
     #[serde(default = "default_gpu_priority")]
     pub gpu_priority: i32,
     /// Automatic updates (the server decides the channel; this can switch them off entirely)
@@ -106,27 +93,28 @@ fn yes() -> bool {
     true
 }
 
-pub const TEMPLATE: &str = r#"# roomcast sender configuration. Get the values from the admin: Rooms -> <room> -> Senders -> Add.
+pub const TEMPLATE: &str = r#"# roomcast tray app configuration.
 server_url = "https://cast.example.org"
-room = "main-hall"
-# laptop or pc
-source = "laptop"
+# Either the token the admin shows when adding this machine ...
 device_token = "rcd_paste_the_token_here"
+# ... or the server's enrollment key: the app then registers itself and fills in device_token.
+# enroll_key = ""
+# name = "Room 3 laptop"
 
-# Display to capture: 1, 2, ... as numbered in Windows display settings; 0 = primary display.
+# Always-on machines share this display (1, 2, ... as numbered in Windows settings; 0 = primary), optionally a
+# part of it. Presenters pick a screen or window from the tray instead.
 display = 0
-# Optional: only part of the display (pixels of that display), e.g. the 9:16 area of the LED wall.
 # region = { x = 0, y = 0, width = 1080, height = 1920 }
 
-# Encoded size (0 = from the region, long side at most 1920), frame rate and bitrate.
+# Quality: top layer size (0 = captured size, long side at most 1920), frame rate, bitrate; simulcast adds 720p and
+# 360p layers so phones on weak Wi-Fi or mobile data get a smaller one automatically.
 width = 0
 height = 0
 fps = 30
 bitrate_kbps = 3000
-# Adaptive quality: also send 720p and 360p layers (phones on weak Wi-Fi/mobile get a smaller one automatically).
 simulcast = true
 
-# QR overlay on the wall (never part of the stream). Corner: top-left, top-right, bottom-left, bottom-right.
+# QR code on the shared screen while sharing (never part of the stream).
 qr_overlay = true
 qr_corner = "bottom-right"
 qr_size_percent = 22
@@ -170,16 +158,38 @@ impl Config {
         Ok(true)
     }
 
+    /// Stores the token from enrollment in the config file (replacing the device_token line).
+    pub fn store_token(path: &Path, token: &str) -> Result<()> {
+        let text = std::fs::read_to_string(path)?;
+        let mut found = false;
+        let mut out: Vec<String> = text
+            .lines()
+            .map(|l| {
+                if l.trim_start().starts_with("device_token") {
+                    found = true;
+                    format!("device_token = \"{token}\"")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect();
+        if !found {
+            out.insert(1, format!("device_token = \"{token}\""));
+        }
+        std::fs::write(path, out.join("\n") + "\n")?;
+        Ok(())
+    }
+
+    pub fn has_token(&self) -> bool {
+        self.device_token.starts_with("rcd_") && !self.device_token.contains("paste")
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !(self.server_url.starts_with("https://") || self.server_url.starts_with("http://")) {
             bail!("server_url must start with https:// (or http:// on a trusted LAN)");
         }
-        if self.device_token.contains("paste") || !self.device_token.starts_with("rcd_") {
-            bail!("device_token is not set: create a sender in the admin and paste its token");
-        }
-        if self.room.is_empty() || !self.room.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        {
-            bail!("room must be the room's address, e.g. main-hall");
+        if !self.has_token() && self.enroll_key.as_deref().is_none_or(str::is_empty) {
+            bail!("device_token is not set: add this machine in the admin and paste its token (or set enroll_key)");
         }
         if !(1..=60).contains(&self.fps) {
             bail!("fps must be 1..60");
@@ -200,7 +210,7 @@ impl Config {
     }
 
     pub fn whip_url(&self) -> String {
-        format!("{}/api/ingest/{}/{}/whip", self.server(), self.room, self.source.as_str())
+        format!("{}/api/ingest/whip", self.server())
     }
 
     /// Output size for a capture area: config override, else the area scaled to a long side of at most 1920,
@@ -260,11 +270,11 @@ mod tests {
     }
 
     #[test]
-    fn template_needs_a_token() {
+    fn template_needs_a_token_or_an_enroll_key() {
         assert!(Config::parse(TEMPLATE).is_err());
+        assert!(Config::parse(&TEMPLATE.replace("# enroll_key = \"\"", "enroll_key = \"k\"")).is_ok());
         let cfg = Config::parse(&filled()).unwrap();
-        assert_eq!(cfg.source, Source::Laptop);
-        assert_eq!(cfg.whip_url(), "https://cast.example.org/api/ingest/main-hall/laptop/whip");
+        assert_eq!(cfg.whip_url(), "https://cast.example.org/api/ingest/whip");
         assert_eq!(cfg.qr_corner, Corner::BottomRight);
     }
 
@@ -287,5 +297,16 @@ mod tests {
         assert_eq!(cfg.output_size(1080, 1920), (1080, 1920));
         assert_eq!(cfg.output_size(2160, 3840), (1080, 1920));
         assert_eq!(cfg.output_size(1365, 767), (1364, 766));
+    }
+
+    #[test]
+    fn stores_an_enrolled_token() {
+        let dir = std::env::temp_dir().join(format!("roomcast-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("sender.toml");
+        std::fs::write(&p, TEMPLATE.replace("# enroll_key = \"\"", "enroll_key = \"k\"")).unwrap();
+        Config::store_token(&p, "rcd_abcdefghijklmnopqrstuvwxyz0123").unwrap();
+        assert!(Config::load(&p).unwrap().has_token());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

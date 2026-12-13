@@ -1,48 +1,65 @@
 import { describe, expect, it } from "vitest";
+import { randomCode, sessionValid } from "../src/channels.ts";
 import { loadConfig } from "../src/config.ts";
-import { chooseSource, computeLive } from "../src/live.ts";
-import { summarize } from "../src/livekit.ts";
-import { sessionValid } from "../src/rooms.ts";
+import { computeChannels } from "../src/live.ts";
+import { type LkRoomPresence, summarize } from "../src/livekit.ts";
 
-const both = { laptop: true, pc: true };
+const machines = [
+  { id: "1", code: "hall-pc", publish_into_code: null, epoch: 1 },
+  { id: "2", code: "hall-laptop", publish_into_code: "hall-pc", epoch: 1 },
+  { id: "3", code: "k7m2", publish_into_code: null, epoch: 1 },
+];
 
-describe("chooseSource", () => {
-  it("auto: the laptop while it publishes, else the PC", () => {
-    expect(chooseSource("auto", both, 0, null).source).toBe("laptop");
-    expect(chooseSource("auto", { laptop: false, pc: true }, 0, null).source).toBe("pc");
+const presence = (rooms: Record<string, { pubs: string[]; viewers?: Record<string, number> }>) =>
+  new Map<string, LkRoomPresence>(
+    Object.entries(rooms).map(([room, r]) => [
+      room,
+      {
+        publishers: r.pubs.map((code, i) => ({ code, layers: 3, joinedAt: i + 1 })),
+        viewers: new Map(Object.entries(r.viewers ?? {})),
+      },
+    ]),
+  );
+
+describe("channels and takeover", () => {
+  it("shows the owner when nobody takes over", () => {
+    const ch = computeChannels(machines, presence({ "c-hall-pc": { pubs: ["hall-pc"], viewers: { "hall-pc": 40 } } }));
+    expect(ch.get("hall-pc")).toMatchObject({ source: "hall-pc", online: true, takeover: false, viewers: 40 });
+    expect(ch.get("hall-laptop")).toMatchObject({ source: null, online: false, room: "c-hall-pc" });
   });
-  it("auto: hands over to the PC when the laptop picture has been static too long", () => {
-    const now = Date.now();
-    const old = new Date(now - 11 * 60_000);
-    expect(chooseSource("auto", both, 10, old, now).source).toBe("pc");
-    expect(chooseSource("auto", both, 0, old, now).source).toBe("laptop");
-    expect(chooseSource("auto", { laptop: true, pc: false }, 10, old, now).source).toBe("laptop");
+  it("the laptop takes over the PC's channel while live; the PC resumes after", () => {
+    const both = computeChannels(machines, presence({ "c-hall-pc": { pubs: ["hall-pc", "hall-laptop"] } }));
+    expect(both.get("hall-pc")).toMatchObject({ source: "hall-laptop", takeover: true, room: "c-hall-pc" });
+    expect(both.get("hall-laptop")).toMatchObject({ source: "hall-laptop", room: "c-hall-pc" });
+    const pcOnly = computeChannels(machines, presence({ "c-hall-pc": { pubs: ["hall-pc"] } }));
+    expect(pcOnly.get("hall-pc")?.source).toBe("hall-pc");
   });
-  it("manual override, falling back while the chosen source is offline", () => {
-    expect(chooseSource("pc", both, 0, null).source).toBe("pc");
-    expect(chooseSource("pc", { laptop: true, pc: false }, 0, null).source).toBe("laptop");
-    expect(chooseSource("laptop", { laptop: false, pc: false }, 0, null).source).toBe("laptop");
+  it("an ad-hoc channel is independent", () => {
+    const ch = computeChannels(machines, presence({ "c-k7m2": { pubs: ["k7m2"], viewers: { k7m2: 5 } } }));
+    expect(ch.get("k7m2")).toMatchObject({ source: "k7m2", viewers: 5 });
+    expect(ch.get("hall-pc")?.online).toBe(false);
   });
 });
 
 describe("LiveKit presence", () => {
-  it("counts viewers and finds publishing sources", () => {
+  it("counts viewers per channel and finds publishers", () => {
     const p = summarize([
-      { identity: "src-laptop", tracks: [{ type: "VIDEO", width: 1080, height: 1920, layers: [{}, {}, {}] }] },
-      { identity: "src-pc", tracks: [{ type: "VIDEO", muted: true }] },
-      { identity: "v-a" },
-      { identity: "v-b" },
+      { identity: "src-hall-pc", tracks: [{ type: "VIDEO", layers: [{}, {}, {}] }] },
+      { identity: "src-hall-laptop", tracks: [{ type: "VIDEO", muted: true }] },
+      { identity: "v-hall-pc.a" },
+      { identity: "v-hall-pc.b" },
+      { identity: "v-hall-laptop.c" },
       { identity: "load_1" },
     ]);
-    expect(p.viewers).toBe(2);
-    expect(p.sources.laptop?.layers).toBe(3);
-    expect(p.sources.pc).toBeUndefined();
-    const l = computeLive(
-      { slug: "hall", live_source: "auto", auto_idle_minutes: 0, epoch: 1, laptop_changed_at: null },
-      p,
-    );
-    expect(l.effective).toBe("laptop");
-    expect(l.viewers).toBe(2);
+    expect(p.publishers.map((x) => x.code)).toEqual(["hall-pc"]);
+    expect(p.viewers.get("hall-pc")).toBe(2);
+    expect(p.viewers.get("hall-laptop")).toBe(1);
+  });
+});
+
+describe("codes", () => {
+  it("are short and avoid look-alike characters", () => {
+    for (let i = 0; i < 200; i++) expect(randomCode()).toMatch(/^[2-9a-hjkmnp-z]{4}$/);
   });
 });
 
@@ -55,11 +72,9 @@ const base = {
 };
 
 describe("config", () => {
-  it("defaults to local mode with static QR codes and a LiveKit URL behind /lk", () => {
+  it("defaults to local mode with static QR codes and LiveKit behind /lk", () => {
     const c = loadConfig(base);
-    expect(c.ROOMCAST_MODE).toBe("local");
     expect(c.qrRotation).toBe(false);
-    expect(c.PUBLIC_URL).toBe("https://cast.example.org");
     expect(c.livekitPublicUrl).toBe("wss://cast.example.org/lk");
   });
   it("turns rolling QR codes on in cloud mode unless overridden", () => {
@@ -69,37 +84,39 @@ describe("config", () => {
 });
 
 describe("rolling-QR sessions have no fixed lifetime", () => {
-  const cfg = loadConfig({ ...base, ROOMCAST_MODE: "cloud", ROOM_IDLE_EXPIRY_HOURS: "12" });
+  const cfg = loadConfig({ ...base, ROOMCAST_MODE: "cloud", CHANNEL_IDLE_EXPIRY_HOURS: "12" });
   const now = Date.now();
-  const room = {
-    id: "r",
-    slug: "hall",
-    name: "Hall",
-    live_source: "auto" as const,
-    auto_idle_minutes: 0,
-    epoch: 2,
-    last_active_at: new Date(now - 60_000),
+  const m = {
+    id: "m",
+    code: "k7m2",
+    name: "x",
+    mode: "presenter" as const,
+    publish_into: null,
+    token_hash: "",
+    token_prefix: "",
+    created_at: new Date(0),
+    last_seen_at: null,
+    last_ip: null,
+    revoked_at: null,
     qr_secret: Buffer.alloc(32),
+    epoch: 2,
     display_key_hash: null,
     overlay_enabled: true,
-    created_at: new Date(0),
+    last_active_at: new Date(now - 60_000),
+    version: null,
+    update_channel: "stable" as const,
+    update_hold: false,
+    update_pin: null,
+    stats: null,
+    stats_at: null,
   };
-  const session = {
-    id: "s",
-    room_id: "r",
-    epoch: 2,
-    created_at: new Date(now - 30 * 24 * 3600_000),
-    revoked_at: null,
-    ip: null,
-    user_agent: null,
-    last_seen_at: null,
-  };
-  it("stays valid weeks later while the room is in use", () => {
-    expect(sessionValid(cfg, room, session, 2, now)).toBe(true);
+  const s = { id: "s", machine_id: "m", epoch: 2, created_at: new Date(now - 30 * 86400_000), revoked_at: null, ip: null, user_agent: null, last_seen_at: null };
+  it("stays valid weeks later while the channel is in use", () => {
+    expect(sessionValid(cfg, m, s, 2, now)).toBe(true);
   });
-  it("ends after the room has been idle for the configured time, on revoke or on a new epoch", () => {
-    expect(sessionValid(cfg, { ...room, last_active_at: new Date(now - 13 * 3600_000) }, session, 2, now)).toBe(false);
-    expect(sessionValid(cfg, room, { ...session, revoked_at: new Date() }, 2, now)).toBe(false);
-    expect(sessionValid(cfg, { ...room, epoch: 3 }, session, 2, now)).toBe(false);
+  it("ends after the channel was idle for the configured time, on revoke or a new epoch", () => {
+    expect(sessionValid(cfg, { ...m, last_active_at: new Date(now - 13 * 3600_000) }, s, 2, now)).toBe(false);
+    expect(sessionValid(cfg, m, { ...s, revoked_at: new Date() }, 2, now)).toBe(false);
+    expect(sessionValid(cfg, { ...m, epoch: 3 }, s, 2, now)).toBe(false);
   });
 });

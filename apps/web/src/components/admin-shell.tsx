@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronsUpDownIcon,
-  CpuIcon,
   LayoutDashboardIcon,
   LogOutIcon,
-  MonitorPlayIcon,
+  MonitorUpIcon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -56,9 +55,8 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { to: "/admin", label: "Overview", icon: LayoutDashboardIcon },
-  { to: "/admin/rooms", label: "Rooms", icon: MonitorPlayIcon },
-  { to: "/admin/devices", label: "Senders", icon: CpuIcon },
-  { to: "/admin/sessions", label: "Viewers", icon: UsersIcon },
+  { to: "/admin/machines", label: "Machines", icon: MonitorUpIcon },
+  { to: "/admin/viewers", label: "Viewers", icon: UsersIcon },
 ];
 
 const isActive = (to: string, pathname: string) =>
@@ -116,7 +114,7 @@ function AppSidebar({ me }: { me: Me }) {
               <img src="/icon.svg" alt="" className="size-8 shrink-0" />
               <div className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-semibold">roomcast</span>
-                <span className="truncate text-xs text-muted-foreground">Room screens on phones</span>
+                <span className="truncate text-xs text-muted-foreground">Screen share to phones</span>
               </div>
             </SidebarMenuButton>
           </SidebarMenuItem>

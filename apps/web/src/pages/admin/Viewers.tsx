@@ -15,7 +15,7 @@ import { api, type Viewer } from "@/lib/api";
 import { deviceKind, kbps, layerLabel, ms, pct, timeAgo } from "@/lib/format";
 
 /** Everyone watching right now (viewers that reported playback stats in the last 30 s). */
-export function SessionsPage() {
+export function ViewersPage() {
   const qc = useQueryClient();
   const viewers = useQuery({ queryKey: ["viewers"], queryFn: () => api<Viewer[]>("/api/admin/viewers"), refetchInterval: 5000 });
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
@@ -47,7 +47,7 @@ export function SessionsPage() {
               <UsersIcon />
             </EmptyMedia>
             <EmptyTitle>Nobody is watching</EmptyTitle>
-            <EmptyDescription>Viewers appear here while they have a room open.</EmptyDescription>
+            <EmptyDescription>Viewers appear here while they have a shared screen open.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -58,7 +58,7 @@ export function SessionsPage() {
                 <CardContent className="flex items-start gap-2 px-3">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">
-                      {deviceKind(v.userAgent)} · <span className="font-normal">{v.roomName}</span>
+                      {deviceKind(v.userAgent)} · <span className="font-normal">{v.channelName}</span>
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {layerLabel(v.stats.layer)} · latency {ms(v.stats.latencyMs)} · loss {pct(v.stats.lossPct)} · {kbps(v.stats.kbps)}
@@ -77,7 +77,7 @@ export function SessionsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead className="pl-4">Viewer</TableHead>
-                  <TableHead>Room</TableHead>
+                  <TableHead>Channel</TableHead>
                   <TableHead>Quality</TableHead>
                   <TableHead className="text-right">Latency</TableHead>
                   <TableHead className="text-right">Loss</TableHead>
@@ -94,8 +94,8 @@ export function SessionsPage() {
                       <span className="ml-1.5 font-mono text-xs text-muted-foreground">{v.ip}</span>
                     </TableCell>
                     <TableCell>
-                      <Link to={`/admin/rooms/${v.roomId}`} className="hover:underline">
-                        {v.roomName}
+                      <Link to={`/admin/machines/${v.machineId}`} className="hover:underline">
+                        {v.channelName}
                       </Link>
                     </TableCell>
                     <TableCell>{layerLabel(v.stats.layer)}</TableCell>

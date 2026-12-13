@@ -51,3 +51,53 @@ pub fn find(number: u32) -> Option<Display> {
     }
     all.into_iter().find(|d| d.number == number)
 }
+
+/// A top-level window someone might want to share.
+#[derive(Debug, Clone)]
+pub struct AppWindow {
+    pub hwnd: isize,
+    pub title: String,
+}
+
+unsafe extern "system" fn collect_window(hwnd: windows::Win32::Foundation::HWND, data: LPARAM) -> BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        WS_EX_TOOLWINDOW,
+    };
+    let list = unsafe { &mut *(data.0 as *mut Vec<AppWindow>) };
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return true.into();
+        }
+        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW.0 as isize != 0 {
+            return true.into();
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == std::process::id() {
+            return true.into();
+        }
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(hwnd, &mut buf);
+        if n > 0 {
+            let title = String::from_utf16_lossy(&buf[..n as usize]);
+            if title != "Program Manager" {
+                list.push(AppWindow { hwnd: hwnd.0 as isize, title });
+            }
+        }
+    }
+    true.into()
+}
+
+/// Visible, titled top-level windows (no tool windows, not ours), in Z order, at most `max`.
+pub fn windows(max: usize) -> Vec<AppWindow> {
+    let mut out: Vec<AppWindow> = Vec::new();
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::EnumWindows(
+            Some(collect_window),
+            LPARAM(&mut out as *mut Vec<AppWindow> as isize),
+        );
+    }
+    out.truncate(max);
+    out
+}

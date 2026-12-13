@@ -3,30 +3,35 @@ import { RoomEvent } from "livekit-client";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { Badge } from "@/components/ui/badge";
-import type { Source } from "@/lib/api";
 import { STRIP, latencyFrom, readStrip } from "@/lib/barcode";
 import { syncClock } from "@/lib/clock";
-import { kbps, ms, pct, sourceLabel } from "@/lib/format";
+import { kbps, ms, pct } from "@/lib/format";
 import { type PlayerStats, RoomPlayer, StatsSampler } from "@/lib/player";
 
-interface JoinInfo {
-  room: { name: string; slug: string };
+interface ChannelState {
+  /** LiveKit room the picture is in */
+  room: string;
+  /** machine code on screen and its identity */
+  source: string | null;
+  identity: string | null;
+  online: boolean;
+}
+
+interface JoinInfo extends ChannelState {
+  channel: { name: string; code: string };
   viewerId: string;
   livekitUrl: string;
   token: string;
-  sourceIdentity: Record<Source, string>;
-  liveSource: Source;
-  online: boolean;
 }
 
 type Phase = "loading" | "error" | "waiting" | "connecting" | "playing";
 
 const ERRORS: Record<string, { title: string; body: string }> = {
-  expired: { title: "This QR code has expired", body: "Scan the QR code shown in the room again." },
-  no_session: { title: "Scan the QR code in the room", body: "This stream is only for people in the room." },
-  ended: { title: "Scan the QR code again", body: "This room has not been used for a while." },
-  not_found: { title: "Room not found", body: "Check the QR code and try again." },
-  unknown: { title: "Room not found", body: "Check the QR code and try again." },
+  expired: { title: "This QR code has expired", body: "Scan the QR code on the screen again." },
+  no_session: { title: "Scan the QR code on the screen", body: "This stream is only for people in the room." },
+  ended: { title: "Scan the QR code again", body: "This screen has not been shared for a while." },
+  not_found: { title: "Link not found", body: "Check the QR code or the link and try again." },
+  unknown: { title: "Link not found", body: "Check the QR code or the link and try again." },
 };
 
 declare global {
@@ -59,8 +64,8 @@ class JoinError extends Error {
   }
 }
 
-async function join(slug: string): Promise<JoinInfo> {
-  const res = await fetch(`/api/rooms/${encodeURIComponent(slug)}/join`, {
+async function join(code: string): Promise<JoinInfo> {
+  const res = await fetch(`/api/channels/${encodeURIComponent(code)}/join`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ viewerId: viewerId() }),
@@ -72,16 +77,16 @@ async function join(slug: string): Promise<JoinInfo> {
 }
 
 /**
- * The phone page: joins, plays whatever the room shows and recovers by itself forever (network changes, server
+ * The phone page: joins, plays whatever the shared screen shows and recovers by itself forever (network changes, server
  * restarts, sender restarts). No buttons; the picture is muted video only.
  */
 export function ViewerPage() {
-  const { slug = "" } = useParams();
+  const { code: slug = "" } = useParams();
   const [params] = useSearchParams();
   const [info, setInfo] = useState<JoinInfo | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const [error, setError] = useState<string>(params.get("e") ?? "");
-  const [liveSource, setLiveSource] = useState<Source | null>(null);
+  const [live, setLive] = useState<ChannelState | null>(null);
   const [online, setOnline] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [diag, setDiag] = useState(params.get("diag") === "1");
@@ -96,6 +101,8 @@ export function ViewerPage() {
   const clockOffset = useRef(0);
   const latencies = useRef<number[]>([]);
   const taps = useRef<number[]>([]);
+  const joinedRoom = useRef<string | null>(null);
+  const [rejoin, setRejoin] = useState(0);
 
   // 1. Join + connect, and reconnect forever with backoff.
   useEffect(() => {
@@ -112,7 +119,8 @@ export function ViewerPage() {
         const j = await join(slug);
         if (stopped) return;
         setInfo(j);
-        setLiveSource((s) => s ?? j.liveSource);
+        joinedRoom.current = j.room;
+        setLive(j);
         setOnline(j.online);
         const p = new RoomPlayer([videoA.current!, videoB.current!], () => {
           setActive(p.activeIndex);
@@ -130,7 +138,7 @@ export function ViewerPage() {
         player.current = p;
         old?.disconnect().catch(() => undefined);
         await p.connect(j.livekitUrl, j.token);
-        p.show(j.sourceIdentity[j.liveSource]);
+        if (j.identity) p.show(j.identity);
       } catch (e) {
         if (stopped) return;
         if (e instanceof JoinError && ["no_session", "ended", "not_found", "expired"].includes(e.code)) {
@@ -151,24 +159,29 @@ export function ViewerPage() {
       void player.current?.disconnect();
       player.current = null;
     };
-  }, [slug, params]);
+  }, [slug, params, rejoin]);
 
-  // 2. Follow the live source.
+  // 2. Follow what the channel shows: another machine in the same LiveKit room -> seamless switch;
+  //    a different LiveKit room (takeover target changed) -> join again.
   useEffect(() => {
-    if (!info || !liveSource) return;
-    player.current?.show(info.sourceIdentity[liveSource]);
+    if (!info || !live) return;
+    if (joinedRoom.current && live.room !== joinedRoom.current) {
+      setRejoin((n) => n + 1);
+      return;
+    }
+    if (live.identity) player.current?.show(live.identity);
     if (!online && phase !== "error") setPhase("waiting");
     if (online && phase === "waiting") setPhase("connecting");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [info, liveSource, online]);
+  }, [info, live, online]);
 
-  // 3. Server-sent events: what the room shows now. EventSource reconnects by itself.
+  // 3. Server-sent events: what the channel shows now. EventSource reconnects by itself.
   useEffect(() => {
     if (!info) return;
-    const es = new EventSource(`/api/rooms/${encodeURIComponent(slug)}/events`);
+    const es = new EventSource(`/api/channels/${encodeURIComponent(slug)}/events`);
     es.addEventListener("state", (ev) => {
-      const s = JSON.parse((ev as MessageEvent<string>).data) as { liveSource: Source; online: boolean };
-      setLiveSource(s.liveSource);
+      const s = JSON.parse((ev as MessageEvent<string>).data) as ChannelState;
+      setLive(s);
       setOnline(s.online);
     });
     es.addEventListener("ended", () => {
@@ -223,9 +236,8 @@ export function ViewerPage() {
       const startup = player.current?.firstFrameAt ?? null;
       window.__roomcast = { latencies: latencies.current, startupMs: startup, reconnects: reconnects.current, stats: st, phase };
       if (++n % 5 === 0 && st) {
-        const source = (Object.entries(info?.sourceIdentity ?? {}).find(([, id]) => id === player.current?.identity)?.[0] ??
-          null) as Source | null;
-        void fetch(`/api/rooms/${encodeURIComponent(slug)}/stats`, {
+        const source = player.current?.identity?.replace(/^src-/, "") ?? null;
+        void fetch(`/api/channels/${encodeURIComponent(slug)}/stats`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -334,8 +346,8 @@ export function ViewerPage() {
           }`}
         >
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-white">{info?.room.name ?? "roomcast"}</p>
-            {liveSource && <p className="text-xs text-white/60">{sourceLabel(liveSource)}</p>}
+            <p className="truncate text-sm font-medium text-white">{info?.channel.name ?? "roomcast"}</p>
+            {live?.source && live.source !== slug && <p className="text-xs text-white/60">showing {live.source}</p>}
           </div>
           {phase === "playing" ? (
             <Badge className="gap-1 bg-red-600 text-white">
@@ -353,7 +365,7 @@ export function ViewerPage() {
           {phase === "waiting" ? (
             <>
               <MonitorOffIcon className="size-8 text-white/50" />
-              <p className="text-base font-medium text-white">Waiting for the room to go live</p>
+              <p className="text-base font-medium text-white">Waiting for the screen to be shared</p>
               <p className="max-w-xs text-sm text-white/60">The picture appears here by itself as soon as the screen is shared.</p>
             </>
           ) : (

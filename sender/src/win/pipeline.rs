@@ -75,8 +75,28 @@ impl Shared {
     }
 }
 
+/// What to capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// Windows display number (0 = primary); with `region` from the config if `use_region`
+    Display { number: u32, use_region: bool },
+    /// A top-level window (HWND as isize)
+    Window { hwnd: isize, title: String },
+}
+
+impl Target {
+    pub fn label(&self) -> String {
+        match self {
+            Target::Display { number: 0, use_region: false } => "Primary display".into(),
+            Target::Display { number, use_region: false } => format!("Display {number}"),
+            Target::Display { number, use_region: true } => format!("Region of display {number}"),
+            Target::Window { title, .. } => format!("Window: {}", title.chars().take(40).collect::<String>()),
+        }
+    }
+}
+
 /// Runs until `stop` is set, reconnecting with backoff.
-pub fn run(cfg: Config, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
+pub fn run(cfg: Config, target: Target, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
@@ -85,7 +105,7 @@ pub fn run(cfg: Config, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::Relaxed) {
         shared.set(Status::Starting);
         let started = Instant::now();
-        if let Err(e) = session(&cfg, &agent, &shared, &stop) {
+        if let Err(e) = session(&cfg, &target, &agent, &shared, &stop) {
             tracing::warn!("stream stopped: {e:#}");
             shared.set(Status::Retrying(format!("{e}")));
         }
@@ -124,12 +144,15 @@ struct LayerJob {
     top: bool,
 }
 
-fn session(cfg: &Config, agent: &ureq::Agent, shared: &Arc<Shared>, stop: &AtomicBool) -> Result<()> {
-    let mon = displays::find(cfg.display).ok_or_else(|| anyhow!("display {} not found", cfg.display))?;
+fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shared>, stop: &AtomicBool) -> Result<()> {
     let gpu = Arc::new(Gpu::new(cfg.gpu_priority)?);
     if let Ok(mut d) = shared.display.lock() {
-        *d = Some(mon.name.trim_start_matches(r"\\.\").to_string());
+        *d = Some(target.label());
     }
+    let region = match target {
+        Target::Display { use_region: true, .. } => cfg.region,
+        _ => None,
+    };
 
     let signal = Arc::new(FrameSignal { counter: Mutex::new(0), cv: Condvar::new(), resized: AtomicBool::new(false) });
     let staging_slot: Arc<RwLock<Option<ID3D11Texture2D>>> = Arc::new(RwLock::new(None));
@@ -137,7 +160,7 @@ fn session(cfg: &Config, agent: &ureq::Agent, shared: &Arc<Shared>, stop: &Atomi
     let capture = {
         let (signal, slot, context, shared) =
             (signal.clone(), staging_slot.clone(), gpu.context.clone(), shared.clone());
-        Capture::start(&gpu, mon.handle, cfg.fps, move |tex| {
+        let on_frame = move |tex: &ID3D11Texture2D| {
             let Ok(guard) = slot.write() else { return };
             let Some(staging) = guard.as_ref() else { return };
             let mut d = D3D11_TEXTURE2D_DESC::default();
@@ -160,14 +183,23 @@ fn session(cfg: &Config, agent: &ureq::Agent, shared: &Arc<Shared>, stop: &Atomi
                 *n += 1;
             }
             signal.cv.notify_all();
-        })
-        .context("screen capture")?
+        };
+        match target {
+            Target::Display { number, .. } => {
+                let mon = displays::find(*number).ok_or_else(|| anyhow!("display {number} not found"))?;
+                Capture::start(&gpu, mon.handle, cfg.fps, on_frame).context("screen capture")?
+            }
+            Target::Window { hwnd, .. } => {
+                Capture::start_window(&gpu, windows::Win32::Foundation::HWND(*hwnd as _), cfg.fps, on_frame)
+                    .context("window capture (was it closed?)")?
+            }
+        }
     };
 
     let staging = staging_texture(&gpu, capture.width, capture.height)?;
     *staging_slot.write().map_err(|_| anyhow!("lock"))? = Some(staging.clone());
 
-    let crop = match cfg.region {
+    let crop = match region {
         Some(r) => RECT {
             left: r.x.clamp(0, capture.width as i32 - 2),
             top: r.y.clamp(0, capture.height as i32 - 2),
@@ -182,7 +214,7 @@ fn session(cfg: &Config, agent: &ureq::Agent, shared: &Arc<Shared>, stop: &Atomi
     }
     tracing::info!(
         "capturing {} ({}x{}), area {:?}, layers {:?}",
-        mon.name,
+        target.label(),
         capture.width,
         capture.height,
         crop,

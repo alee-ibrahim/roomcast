@@ -1,5 +1,3 @@
-export type Source = "laptop" | "pc";
-
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -32,31 +30,11 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   return body as T;
 }
 
-export type SourceMode = "auto" | Source;
-
-export interface SourceState {
-  online: boolean;
-  layers: number;
-}
-
-export interface Room {
-  id: string;
-  slug: string;
-  name: string;
-  liveSource: SourceMode;
-  effectiveSource: Source;
-  reason: string | null;
-  autoIdleMinutes: number;
-  epoch: number;
-  lastActiveAt: string | null;
-  overlayEnabled: boolean;
-  hasDisplayKey: boolean;
-  sources: Record<Source, SourceState>;
-  viewers: number;
-}
+export type Mode = "presenter" | "auto";
 
 export interface SenderStats {
   status?: string;
+  sharing?: string | null;
   cpuPct?: number | null;
   gpuEncodePct?: number | null;
   encodeMs?: number | null;
@@ -64,29 +42,34 @@ export interface SenderStats {
   layers?: { rid: string; width: number; height: number; kbps: number }[];
   encoder?: string | null;
   display?: string | null;
-  displayActive?: boolean;
   droppedFrames?: number | null;
 }
 
-export interface Device {
+export interface Machine {
   id: string;
-  roomId: string;
-  roomSlug?: string;
-  roomName?: string;
-  source: Source;
+  code: string;
   name: string;
+  mode: Mode;
+  publishInto: string | null;
+  publishIntoCode: string | null;
+  publishIntoName: string | null;
   tokenPrefix: string;
   createdAt: string;
   lastSeenAt: string | null;
   lastIp: string | null;
   revokedAt: string | null;
+  overlayEnabled: boolean;
+  hasDisplayKey: boolean;
   version: string | null;
   updateChannel: "stable" | "beta";
   updateHold: boolean;
   updatePin: string | null;
   stats: SenderStats | null;
   statsAt: string | null;
-  contentChangedAt: string | null;
+  link: string;
+  live: boolean;
+  watching: number;
+  channel: { source: string | null; online: boolean; takeover: boolean; viewers: number; layers: number };
 }
 
 export interface ViewerStats {
@@ -108,9 +91,9 @@ export interface ViewerStats {
 
 export interface Viewer {
   id: string;
-  roomId: string;
-  roomSlug?: string;
-  roomName?: string;
+  machineId: string;
+  channelCode?: string;
+  channelName?: string;
   sessionId: string | null;
   ip: string | null;
   userAgent: string | null;
@@ -119,18 +102,17 @@ export interface Viewer {
   stats: ViewerStats;
 }
 
-export interface RoomDetail extends Room {
-  qr: { url: string; rotating: boolean; expiresIn: number | null };
-  devices: Device[];
+export interface MachineDetail extends Machine {
+  qr: { url: string; link: string; rotating: boolean; expiresIn: number | null };
+  takers: { id: string; name: string; code: string; live: boolean }[];
   viewerList: Viewer[];
-  stats: {
+  viewerStats: {
     reporting: number;
     latencyAvgMs: number | null;
     latencyP95Ms: number | null;
     rttAvgMs: number | null;
     lossAvgPct: number | null;
     kbpsAvg: number | null;
-    fpsAvg: number | null;
     reconnects: number;
     layers: Record<string, number>;
   };
@@ -140,11 +122,11 @@ export interface Overview {
   relayOk: boolean;
   mode: "local" | "cloud";
   qrRotation: boolean;
-  rooms: number;
-  liveRooms: number;
+  enrollment: boolean;
+  machines: number;
+  machinesOnline: number;
+  liveShares: number;
   viewers: number;
-  devices: number;
-  devicesOnline: number;
 }
 
 export interface AuthConfig {

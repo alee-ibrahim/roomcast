@@ -35,7 +35,7 @@ for (const w of WIDTHS) {
     await shot(page, "01-login", w);
 
     await login(page);
-    await page.getByText("Live now").waitFor();
+    await page.getByRole("heading", { name: "Sharing now" }).waitFor();
     await page.waitForTimeout(1500);
     await shot(page, "02-overview", w);
 
@@ -46,57 +46,55 @@ for (const w of WIDTHS) {
       await page.keyboard.press("Escape");
     }
 
-    await page.goto("/admin/rooms");
-    await page.getByText("Main Hall").first().waitFor();
-    await shot(page, "04-rooms", w);
-    await page.getByRole("button", { name: "New room" }).first().click();
-    await page.getByRole("dialog").waitFor();
-    await page.getByLabel("Name").fill("Library Hall");
-    await page.screenshot({ path: `${OUT}/05-rooms-new-dialog-${w}.png` });
-    await page.keyboard.press("Escape");
-
-    await page.getByRole("link", { name: "Main Hall" }).first().click();
-    await page.getByText("Live source").waitFor();
+    await page.goto("/admin/machines");
+    await page.getByText("Main Hall media PC").first().waitFor();
     await page.waitForTimeout(800);
-    await shot(page, "06-room-detail", w);
-    await page.getByRole("button", { name: "Add" }).click();
+    await shot(page, "04-machines", w);
+    await page.getByRole("button", { name: "Add machine" }).first().click();
     await page.getByRole("dialog").waitFor();
-    await page.screenshot({ path: `${OUT}/07-room-add-sender-${w}.png` });
-    await page.getByRole("button", { name: "Create token" }).click();
-    await page.getByText("Sender token").waitFor();
-    await page.screenshot({ path: `${OUT}/08-room-sender-token-${w}.png` });
+    await page.getByLabel("Name").fill("Library laptop");
+    await page.screenshot({ path: `${OUT}/05-machines-add-dialog-${w}.png` });
+    await page.getByRole("button", { name: "Add machine" }).last().click();
+    await page.getByText("Machine added").waitFor();
+    await page.screenshot({ path: `${OUT}/06-machines-added-token-${w}.png` });
     await page.getByRole("button", { name: "Done" }).click();
+
+    await page.getByRole("link", { name: "Main Hall media PC" }).first().click();
+    await page.getByText("Takeover").first().waitFor();
+    await page.waitForTimeout(800);
+    await shot(page, "07-machine-detail-pc", w);
     await page.getByRole("button", { name: "Display link" }).click();
     await page.getByText("Entrance display link").waitFor();
-    await page.screenshot({ path: `${OUT}/09-room-display-link-${w}.png` });
+    await page.screenshot({ path: `${OUT}/08-machine-display-link-${w}.png` });
     await page.getByRole("button", { name: "Done" }).click();
 
-    await page.goto("/admin/devices");
-    await page.getByText("Main Hall laptop").first().waitFor();
-    await shot(page, "10-senders", w);
-
-    await page.goto("/admin/sessions");
+    await page.goto("/admin/machines");
+    await page.getByRole("link", { name: "Main Hall laptop" }).first().click();
+    await page.getByText("Takeover").first().waitFor();
     await page.waitForTimeout(800);
-    await shot(page, "11-viewers", w);
+    await shot(page, "09-machine-detail-laptop-takeover", w);
+
+    await page.goto("/admin/viewers");
+    await page.waitForTimeout(800);
+    await shot(page, "10-viewers", w);
 
     // Public pages in a fresh context (no admin cookie).
     const ctx = await browser.newContext({ viewport: { width: w, height: height(w) } });
     const p = await ctx.newPage();
     await p.goto("/");
-    await shot(p, "12-home", w);
-    await p.goto("/r/room-a?e=expired");
+    await shot(p, "11-home", w);
+    await p.goto("/s/k7m2?e=expired");
     await p.getByText("This QR code has expired").waitFor();
-    await shot(p, "13-viewer-expired", w);
-    await p.goto("/j/press");
-    await p.waitForURL("**/r/press");
+    await shot(p, "12-viewer-expired", w);
+    await p.goto("/s/w9rd");
     await p.waitForTimeout(1500);
-    await shot(p, "14-viewer-waiting", w);
-    await p.goto("/r/main-hall?diag=1");
+    await shot(p, "13-viewer-waiting", w);
+    await p.goto("/s/hall-pc?diag=1");
     await p.waitForTimeout(1500);
-    await shot(p, "15-viewer-connecting-diagnostics", w);
-    await p.goto(`/display/main-hall#${DISPLAY_KEY}`);
+    await shot(p, "14-viewer-connecting-diagnostics", w);
+    await p.goto(`/display/hall-pc#${DISPLAY_KEY}`);
     await p.getByText("Watch on your phone").waitFor();
-    await shot(p, "16-entrance-display", w);
+    await shot(p, "15-entrance-display", w);
     await ctx.close();
   });
 }

@@ -1,18 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { api, type Device } from "@/lib/api";
+import { api, type Machine } from "@/lib/api";
 
 type Policy = "stable" | "beta" | "hold";
 
-const current = (d: Device): Policy => (d.updateHold || d.updatePin ? "hold" : d.updateChannel);
+const current = (d: Machine): Policy => (d.updateHold || d.updatePin ? "hold" : d.updateChannel);
 
 /** Sender auto-update policy: stable channel, beta channel, or hold at the installed version. */
-export function UpdatePolicySelect({ device, className }: { device: Device; className?: string }) {
+export function UpdatePolicySelect({ device, className }: { device: Machine; className?: string }) {
   const qc = useQueryClient();
   const m = useMutation({
     mutationFn: (p: Policy) =>
-      api<Device>(`/api/admin/devices/${device.id}`, {
+      api<Machine>(`/api/admin/machines/${device.id}`, {
         method: "PATCH",
         json:
           p === "hold"
@@ -21,8 +21,8 @@ export function UpdatePolicySelect({ device, className }: { device: Device; clas
       }),
     onSuccess: () => {
       toast.success("Update policy saved");
-      void qc.invalidateQueries({ queryKey: ["devices"] });
-      void qc.invalidateQueries({ queryKey: ["room", device.roomId] });
+      void qc.invalidateQueries({ queryKey: ["machines"] });
+      void qc.invalidateQueries({ queryKey: ["machine", device.id] });
     },
     onError: () => toast.error("Could not save the update policy"),
   });

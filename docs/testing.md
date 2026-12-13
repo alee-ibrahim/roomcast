@@ -6,7 +6,7 @@
 |---|---|---|
 | Glass-to-glass latency, p95 | **< 500 ms** | 150–300 ms |
 | Time to first picture after scanning | < 2 s | ~1 s |
-| Laptop ↔ PC source switch on phones | < 1 s, no black gap | |
+| Takeover: laptop starts/stops sharing, phones on the PC's link follow | < 1 s, no black gap | |
 | Phone on weak Wi-Fi / mobile data | drops to a lower layer instead of stalling | |
 | Reconnect after a Wi-Fi drop | < 5 s | |
 | Freezes over 10 minutes | 0 | |
@@ -15,17 +15,18 @@
 
 ## Manual test with real hardware
 
-1. Server running (local mode), room created, both senders configured and **Streaming** in the tray.
-2. On the sender machine: tray → **Measurement pattern**. A thin black/white strip appears at the bottom-left of the
+1. Server running (local mode), machines added; the wall PC in always-on mode, the laptop in presenter mode set to
+   take over the PC's link.
+2. On the sharing machine: tray → **Measurement pattern**. A thin black/white strip appears at the bottom-left of the
    captured area; it encodes the server-synced clock every frame.
-3. On 2–3 phones (iPhone Safari, Android Chrome) on the venue Wi-Fi: scan the room QR, then add `?diag=1` to the
+3. On 2–3 phones (iPhone Safari, Android Chrome) on the venue Wi-Fi: scan the PC's QR, then add `?diag=1` to the
    address (or triple-tap the video). The diagnostics panel shows **glass-to-glass**, the simulcast **layer**,
-   startup, fps, bitrate, RTT, jitter, jitter buffer, loss, freezes and reconnects. The admin room page shows the same
-   per viewer, plus averages and the layer mix; the Senders page shows each sender's CPU, GPU encode %, encode time.
+   startup, fps, bitrate, RTT, jitter, jitter buffer, loss, freezes and reconnects. The admin machine page shows the same
+   per viewer, plus averages and the layer mix, and the machine's CPU, GPU encode % and encode time.
 4. Check, writing down the numbers:
    - latency p50/p95 for 5 minutes on the laptop source, then 5 minutes on the PC source;
-   - automatic source: unplug the laptop's HDMI from the VX2000 Pro and plug it back: phones go to the PC and back
-     to the laptop within a few seconds, without black; then the manual override in the admin 5 times;
+   - takeover: on the laptop, Share / Stop sharing 5 times: phones on the PC's link go to the laptop and back within a
+     second, without black;
    - throttle one phone (move far away or use mobile data): its layer drops to Medium/Low instead of freezing;
    - walk to the far end of the room (weakest Wi-Fi): latency and loss;
    - toggle a phone's Wi-Fi off/on: reconnect time;
@@ -41,7 +42,7 @@ scenarios). It starts the real stack with host networking on a GitHub runner and
 
 - a headless Chromium **publisher** draws the barcode of `Date.now()` on a 1080×1920 canvas at 30 fps and publishes
   it with WHIP as 3-layer simulcast (H.264 if the browser has it, else VP8), with a seeded device token;
-- 3 **measuring viewers** open the real viewer page with `?diag=1` and decode the barcode → latency samples and
+- 3 **measuring viewers** open the real viewer page (`/s/hall-pc`) with `?diag=1` and decode the barcode → latency samples and
   startup times;
 - **load viewers** from LiveKit's load tester (`lk perf load-test --subscribers N`) bring the room to 30 and 100;
 - scenarios: baseline, 30 viewers, 100 viewers, `tc netem` 20±5 ms + 1 % loss, 50±20 ms + 3 % loss (applied to the

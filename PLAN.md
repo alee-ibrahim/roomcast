@@ -1,210 +1,148 @@
-# roomcast — plan
+# roomcast — plan (v5)
 
-Audience members in an event room scan a QR code and watch, on their own phone, exactly what the room's LED wall
-shows, with under half a second of latency. **Zero-touch**: nobody on staff operates anything during an event.
+**Meeting-style screen share to phones.** A presenter clicks *Share* in the roomcast tray app; everyone in the room
+scans the QR code (or opens the short link) and watches that screen on their phone, with under half a second of
+delay. Fixed installs (e.g. the PC driving an LED wall) share all the time. Nobody on staff operates anything
+during an event.
 
-- Scale: ~10 rooms, 3–4 live at once, ~30 viewers each; designed for 100+ per room.
-- Sources per room: a presentation laptop (Intel Core Ultra, 9:16 area) and a media-server PC (Resolume Arena 7,
-  RTX 5080), both feeding a NovaStar VX2000 Pro. No capture cards: the screen is captured on the machine itself.
-- **Local-first**: default deployment is a small server on the venue LAN, phones on the venue Wi-Fi, no port
-  forwarding, no internet. A **cloud mode** (public VPS) is a config switch on the same code.
+- Scale: ~10 rooms, 3–4 live shares at once, 30–100 viewers each.
+- Local-first: one central server on the venue LAN; a cloud mode (public VPS) is a config switch on the same code.
+- Versions looked up from the registries on 2026-12-13/14.
 
-Versions were looked up from the registries on 2026-12-13/14.
+## 1. Model: machines and their channels (no rooms)
 
-## 1. Architecture
+- A **machine** is a Windows PC/laptop with the roomcast tray app. Each machine owns one **channel**: a permanent
+  short link `/s/<code>` (4 readable characters such as `k7m2`, or a custom name like `hall-pc`) and its QR code,
+  printable and reusable. The QR always shows whatever that machine shares.
+- **Mode per machine** (set in the admin): **presenter** (tray Share/Stop) or **always-on** (shares its configured
+  display all the time, for fixed installs).
+- **Takeover** (the LED-wall pair): a machine can be set to *take over* another machine's channel. While the laptop
+  shares, the PC's channel shows the laptop; when it stops, the PC's picture comes back. One printed QR on the wall
+  keeps working. One level only, most recent share wins if several take over the same channel.
+- No ad-hoc links, no rooms, no multiple shares per channel, no audio, no Q&A (out of scope for now).
+
+## 2. Architecture
 
 ```
- laptop ─┐ WHIP, simulcast q/h/f (via the app)        LiveKit 1.14 (SFU)        per-phone layer choice
- PC     ─┼──────────────────────────────────────────►  no transcoding  ──────►  (bandwidth + player size)
-         │                                              ▲                        phones: livekit-client
-         └─ tray app ── heartbeat ── roomcast app ──────┘ tokens, room API, presence
-            (QR overlay, test pattern)   (Node, Postgres, admin, auto source selection, SSE)
+ tray app (presenter or always-on) ─ WHIP, simulcast q/h/f ─► roomcast app ─► LiveKit 1.14 (SFU, no transcoding)
+   Share / Stop, LIVE · N watching,          (machine token → publisher token)        │ per-phone layer
+   link + QR (copy / show on screen)                                                    ▼ (bandwidth, size)
+ phones: /s/<code> ── join (token) + SSE (what to show) ──────────────────────── livekit-client player
+ admin web: machines, modes, takeover, links/QR, versions, health, viewers
 ```
 
-- **Sender** (`sender/`, Rust, Windows tray app): Windows Graphics Capture → D3D11 video processor (crop, scale,
-  BGRA→NV12, one blit per layer) → hardware H.264 (Media Foundation hardware MFT: Quick Sync / NVENC / AMF), three
-  simulcast layers (360p ~0.4 Mbps, 720p ~1.5 Mbps, 1080p ~3 Mbps for a 1080×1920 wall) → WebRTC (`str0m`) WHIP.
-  Starts with Windows, publishes and reconnects on its own; no staff controls.
-- **Relay**: **LiveKit server 1.14** (single node, no Redis). Senders publish with WHIP straight into LiveKit
-  (native WHIP endpoint, simulcast rids from the SDP), no Ingress and no transcoding. One LiveKit room per roomcast
-  room; sender identities `src-laptop` / `src-pc`; viewers are hidden subscribers `v-<id>`.
-- **App** (`apps/server`, `apps/web`): Node 26 + Hono 5, React 19 + shadcn/ui, Postgres 19. Issues LiveKit tokens,
-  proxies sender WHIP (device token → publisher token), reads presence from LiveKit's room API, picks the live
-  source, pushes it to phones (server-sent events), stores sender health and viewer stats; admin for setup and
-  monitoring only.
+- **Sender** (`sender/`, Rust, Windows tray app): Windows Graphics Capture of a display, part of it or a window →
+  D3D11 video processor (crop/scale/NV12, one blit per layer) → hardware H.264 per simulcast layer (Media
+  Foundation: Quick Sync / NVENC / AMF) → `str0m` WHIP. Low priority, frames never leave the GPU.
+- **Relay**: LiveKit server 1.14, single node, no Redis. One LiveKit room per channel (`c-<code>`); a takeover machine
+  publishes into the taken-over channel's room. Publishers `src-<code>`, viewers hidden `v-<channel>.<id>`.
+- **App** (`apps/server`, `apps/web`): Node 26 + Hono 5, React 19 + shadcn/ui, Postgres 19. Issues tokens, proxies
+  WHIP, reads presence from LiveKit, decides what each channel shows, pushes it to phones (SSE), stores machine
+  health and viewer stats. Admin is for setup and monitoring only.
 
-### Relay decision: LiveKit (switched from MediaMTX)
+### Relay decision: LiveKit (MediaMTX dropped in v4)
 
-The user asked for adaptive quality (simulcast, each phone gets the layer its connection can take).
+MediaMTX 1.22 accepts simulcast WHIP but exposes each layer as a separate track with no per-viewer layer selection.
+LiveKit selects the layer per subscriber from bandwidth estimation and player size (`adaptiveStream`), has a native
+WHIP endpoint (simulcast rids, no Ingress, no Redis on one node), room APIs for presence/viewer counts/disconnect, an
+embedded TURN server and a load tester. The sender keeps `str0m` + Media Foundation hardware encoders (LiveKit's Rust
+SDK would bring libwebrtc and its own encoders).
 
-- **MediaMTX 1.22.1** accepts simulcast WHIP (OBS multitrack), but each rid becomes a separate track of the path;
-  readers get tracks, there is **no per-reader layer selection** and no bandwidth estimation driving it. Adaptive
-  quality would need one path per layer and our own client-side switching heuristics.
-- **LiveKit 1.14** is an SFU built for this: per-subscriber congestion control picks the simulcast layer from the
-  receiver's bandwidth estimate, and `adaptiveStream` in the client also limits the layer to the player's size.
-  Since 1.9+ the server has a **native WHIP endpoint** (`/whip/v1`, simulcast rids applied, #5004), so no Ingress
-  service and no Redis for a single node. It also brings an embedded TURN server, token auth, room/participant
-  APIs (presence, viewer counts, disconnect) and a load tester (`lk perf load-test`).
-- Cost: the viewer page uses the LiveKit JS SDK (livekit-client 2.26) instead of a 150-line WHEP player; signalling
-  needs a WebSocket path (`/lk` behind the reverse proxy). Ports: UDP 7882 (all media, muxed) + TCP 7881 fallback.
-- Not used: the LiveKit Rust SDK for publishing (it would bring libwebrtc, ~100 MB of C++ build and its own
-  encoders); the sender keeps `str0m` + Media Foundation hardware encoders and publishes with WHIP.
+## 3. Tray app (the main UI)
 
-### Sender details (Rust 1.100.1)
+| | presenter | always-on |
+|---|---|---|
+| Share | *Share a screen* ▸ (each display, plus the config's region), *Share a window* ▸ (open windows), *Stop sharing* | shares `display` (+ `region`) from boot; *Pause* for maintenance |
+| LIVE indicator | red tray icon + a topmost **"● LIVE · N watching"** pill on the shared screen (excluded from capture) | tray icon |
+| Link and QR | menu shows the link; *Copy link*; *Show QR code on screen* (corner overlay, excluded from capture) | QR overlay optional (e.g. on the wall) |
+| Viewer count | live from the server (5 s heartbeat) | same |
 
-| Concern | Choice |
+Setup without an admin per laptop: the config may hold the server's `ENROLL_KEY` instead of a token; the app
+registers itself on first start (presenter mode, random 4-character link) and stores its token. Or the admin adds
+the machine and pastes the token. Also: autostart, auto-reconnect forever, signed auto-update (§8), measurement
+pattern for latency tests.
+
+## 4. Zero-touch viewing and access
+
+- The phone page auto-plays (muted video, no controls), follows takeovers without a black gap (same LiveKit room:
+  subscribe new, swap on first frame; other room: rejoin) and recovers by itself forever.
+- **Local mode**: no access gate (being on the venue network is the gate); permanent QR = `/s/<code>`.
+- **Cloud mode**: rolling QR (time-window HMAC, current + previous 30 s window); a scan stays valid as long as the
+  channel is in use and ends only after `CHANNEL_IDLE_EXPIRY_HOURS` (default 12) without a live picture. Admin
+  "revoke all viewers" for leaked links.
+
+## 5. One central server
+
+All ~10 rooms use **one** server (LiveKit + app + Postgres + Caddy) on the venue LAN.
+
+| | Sizing |
 |---|---|
-| Capture | Windows Graphics Capture (`windows` 0.101), monitor item, cursor and border off, `MinUpdateInterval` = 1/fps; frames stay on the GPU |
-| Layers | one `ID3D11VideoProcessor` blit per layer from one staging copy; NV12 out |
-| Encode | one hardware H.264 MFT per layer (D3D11-aware, async), CBR, low-latency, no B-frames, GOP 2 s, keyframe per layer on PLI |
-| WebRTC | `str0m` 0.26 (sans-IO, pure Rust), simulcast send with rids q/h/f, WHIP through the app |
-| Low impact | `BELOW_NORMAL` priority, lowered DXGI GPU thread priority, own D3D11 device, no CPU readback, frame rate capped, static screens re-sent at 4 fps only |
-| Measured | heartbeat reports process CPU %, GPU **Video Encode** engine % for our process (PDH, as Task Manager), encode time, fps, dropped frames, layers; shown per sender in the admin |
-| QR overlay | topmost click-through window on the wall, `WDA_EXCLUDEFROMCAPTURE` keeps it out of the stream |
-| Test pattern | small captured barcode of the server-synced clock for glass-to-glass measurement |
-| Updates | signed auto-update, see §7 |
+| Work | forwarding only (no decoding/encoding): SRTP + packet routing per viewer |
+| Load | 4 live shares × 30–100 viewers × ≤ 3 Mbps = 360 Mbps – 1.2 Gbps egress; ingest ~5 Mbps per share |
+| Box | 4–8 cores, 8 GB RAM, **1 GbE minimum, 2.5 GbE recommended** for the 100-viewer case; SSD for Postgres |
+| CPU budget | LiveKit forwards a few hundred 3 Mbps subscribers per core; ~2–4 cores busy at the 400-viewer peak |
 
-GPU budget: three encodes at 1080p+720p+360p ≈ 1.5× the pixels of one 1080p encode. Quick Sync on Core Ultra
-encodes several 4K streams in real time, so the expected Video Encode load is single-digit %; the admin shows the
-real number per sender (`gpuEncodePct`) and `simulcast = false` in the sender config falls back to one layer.
+**Standby / spare**: a second identical box (or VM) with the same compose files and `.env`, Postgres restored nightly
+from the primary's `pg_dump`. Failover = move the DNS record / virtual IP of the domain and `MEDIA_HOST` to the
+spare (or give the spare the primary's IP) and `docker compose up -d`; tray apps and phones reconnect by themselves
+(links, QR codes and tokens live in the database, so they keep working). Everything is stateless except Postgres.
 
-## 2. Zero-touch operation
+## 6. Deployment modes and network
 
-| Who | What happens without anyone touching anything |
-|---|---|
-| Senders | start with Windows, publish as soon as their display exists, reconnect forever (backoff ≤ 15 s), auto-update only while not live |
-| Live source | **automatic** (default per room): the laptop while it is publishing, otherwise the PC (see below); the admin can override per room |
-| Viewers | scan once; the page auto-plays (muted video, no buttons), follows source changes without a black gap and recovers by itself forever (network changes, server or sender restarts); no time limit, no rescans |
-| Access | local mode: **no gate** (being on the venue network is the gate), static QR per room; cloud mode: rolling QR, and a scan stays valid **as long as the room is in use** — it ends only after the room has had no live source for `ROOM_IDLE_EXPIRY_HOURS` (default 12) |
-| Admin | setup and monitoring only (rooms, senders, versions, health, viewers, stats); optional manual override and "revoke all viewers" (cloud mode, for leaked links) |
-
-### Automatic source selection
-
-1. **NovaStar VX2000 Pro**: its published control protocol (VX Pro Series Control Protocol V1.0.0, TCP port 15200,
-   frames `55 aa …` with a 0x5555-based checksum) documents only reading the device model ID, setting brightness and
-   loading presets — **no command to read the current input or layer source**. The full protocol is confidential.
-   So reading the wall's input over the network is not feasible with public documentation; if NovaStar provides
-   a status command later, it plugs into the same selector (open item).
-2. **Heuristic (implemented)**: the laptop sender captures the display that is the laptop's output to the VX2000 Pro
-   and only publishes while that display exists, so "laptop is publishing" means "laptop is connected to the wall".
-   Auto mode shows the laptop while it publishes, else the PC. Optional per-room setting: hand over to the PC when the
-   laptop picture has not changed for N minutes (the sender reports when its picture last changed).
-3. Manual override per room (Laptop / PC) for the rare case the heuristic is wrong; if the chosen source is offline,
-   phones still fall back to the other one.
-
-## 3. Deployment modes
-
-`ROOMCAST_MODE=local` (default) or `cloud`; same images and compose file.
+`ROOMCAST_MODE=local` (default) or `cloud`.
 
 | | local (default) | cloud |
 |---|---|---|
-| Where | mini PC / VM on the venue LAN | public VPS |
-| Media address (`MEDIA_HOST` → LiveKit `NODE_IP`) | the server's LAN IP | the VPS public IP |
-| HTTPS | for testing: `tls internal` (Caddy local CA, install its root on test phones); for real events: a domain pointed at the LAN IP with a DNS-01 certificate | automatic certificates |
-| Access | no gate, static QR | rolling QR, session valid while the room is in use |
-| TURN | none | LiveKit's embedded TURN if needed |
+| Where | central server on the venue LAN | public VPS |
+| Media address (`MEDIA_HOST`) | the server's LAN IP | the VPS public IP |
+| HTTPS | testing: `tls internal` (Caddy local CA); events: real domain → LAN IP with a DNS-01 certificate (domain decided later) | automatic certificates |
+| Access | no gate, permanent QR | rolling QR, valid while the channel is in use |
 
-Domain: decided later; until then `tls internal`.
+LAN: guest Wi-Fi and all machines reach the server on TCP 443/80, **UDP 7882**, **TCP 7881**; ~3 Mbps of Wi-Fi
+airtime per viewer on good Wi-Fi (weaker phones get 1.5 / 0.4 Mbps layers automatically).
+Cloud: public IPv4 with TCP 80/443, UDP 7882, TCP 7881 (+ optional TURN TLS 5349 / UDP 3478).
 
-### LAN requirements (local mode)
+## 7. Measurement and testing (priority)
 
-1. A server with Docker (2–4 cores, 4 GB RAM), fixed LAN IP.
-2. Guest Wi-Fi and the room machines must reach it on TCP 443/80, **UDP 7882** and **TCP 7881** (client isolation
-   usually blocks only client↔client; check guest-VLAN-to-LAN rules).
-3. Wi-Fi capacity: phones on good Wi-Fi take the 3 Mbps layer; weak ones drop to 1.5 or 0.4 Mbps automatically.
-   Plan ~3 Mbps per viewer of airtime (30 viewers ≈ 90 Mbps per room).
-4. HTTPS for real events: a domain with an A record to the LAN IP and a DNS-01 certificate. Optional: captive-portal
-   link and a Wi-Fi-join QR on the entrance display.
+- Built-in: clock sync; sender measurement pattern (barcode of the synced clock); viewer diagnostics (`?diag=1` /
+  triple-tap: glass-to-glass, layer, fps, bitrate, RTT, jitter, loss, freezes, reconnects, startup); viewer stats
+  every 5 s → admin per channel; machine health (CPU %, GPU Video Encode %, encode time, layers) → admin.
+- CI (`latency.yml`): real stack, Chromium publisher (1080×1920 barcode, simulcast WHIP as an always-on machine), 3
+  measuring viewers, `lk perf load-test` to 30 / 100 viewers, `tc netem` impairment; report artifact; fails without
+  samples.
+- Manual (`docs/testing.md`): target p95 < 500 ms on venue Wi-Fi, startup < 2 s, takeover switch < 1 s without black,
+  recovery < 5 s, sender GPU encode and CPU < 5 % with 3 layers on Quick Sync.
 
-### Network requirements (cloud mode)
+## 8. Updates
 
-Public IPv4; inbound TCP 80/443, **UDP 7882**, **TCP 7881** (media cannot go through an HTTP tunnel); optional TURN
-TLS 5349 / UDP 3478; egress ≈ viewers × their layer (≤ 360 Mbps for 4×30 at the top layer, ≤ 1.2 Gbps for 4×100).
+- **Tray app**: signed auto-update (minisign 2, key compiled in, secret only in Actions `SENDER_SIGNING_KEY`), from
+  GitHub Releases (`roomcast-sender.exe` = installer + update, `.minisig`, `roomcast-sender-update.json`) or a mirror;
+  channel stable/beta or hold per machine in the admin; check at start + every 6 h; applied only while the machine
+  is not on screen; rename-swap with health check and rollback. Future: Authenticode.
+- **Server**: image tags `X.Y.Z` / `X.Y` / `latest` / `main`; `docker compose pull && up -d` between events; no
+  auto-restart during live sessions (Watchtower in notify mode at most).
 
-## 4. Bandwidth and latency
+## 9. Admin web (setup and monitoring)
 
-| Item | Value |
-|---|---|
-| Sender upload per source | ~4.9 Mbps (3 + 1.5 + 0.4), constant regardless of viewers |
-| Viewer download | 3 / 1.5 / 0.4 Mbps by layer (≈ 1.35 / 0.68 / 0.18 GB per hour) |
-| Relay egress, 4 × 30 / 4 × 100 viewers | ≤ 360 Mbps / ≤ 1.2 Gbps |
+Overview (live shares, viewers, machines online, relay status), Machines (cards: status, link, viewers, takeover,
+load, version; add machine with one-time token), Machine detail (mode, takeover, QR overlay, link/QR + print +
+entrance-display link, health, update policy, viewers with layer/latency, revoke all in cloud mode), Viewers.
 
-Latency budget on a LAN: capture ≤ 33 ms, convert + hardware encode 5–15 ms, SFU forwarding < 5 ms, network 2–20 ms,
-jitter buffer 30–100 ms, display 16–33 ms → **target < 500 ms glass-to-glass, expected 150–300 ms**.
+## 10. Milestones
 
-## 5. Measurement and testing (priority)
-
-- **Built-in**: clock sync (`/api/time`); sender measurement pattern (barcode of the synced clock); viewer
-  diagnostics (`?diag=1` / triple-tap): glass-to-glass, layer, resolution, fps, bitrate, RTT, jitter, jitter
-  buffer, loss, freezes, reconnects, startup; every viewer posts stats every 5 s; the admin shows per-viewer rows,
-  room averages and the layer mix; senders report CPU, GPU encode %, encode time, fps, dropped frames.
-- **CI** (`latency.yml`): the real stack on a GitHub runner with host networking; a Chromium publisher draws the
-  barcode at 1080×1920/30 fps and publishes 3-layer simulcast with WHIP through the app; 3 measuring viewer pages;
-  load from `lk perf load-test` subscribers to 30 and 100; `tc netem` scenarios (20±5 ms + 1 % loss,
-  50±20 ms + 3 % loss on the loopback). Report artifact + job summary, sent via Telegram.
-- **Manual** (`docs/testing.md`): real sender in measurement mode + iPhone/Android on the venue Wi-Fi; targets:
-  p95 < 500 ms, startup < 2 s, source switch < 1 s with no black, recovery < 5 s, sender GPU encode and CPU < 5 %,
-  no dropped frames in Resolume; plus a camera cross-check.
-
-## 6. Deployment artefacts
-
-- `ghcr.io/alee-ibrahim/roomcast` (app + web), `livekit/livekit-server:v1.14.0`, `caddy:2.11.9-alpine`,
-  `postgres:19.0-alpine3.25`.
-- `deploy/compose/` (app, Postgres, LiveKit, Caddy with `/lk` → LiveKit), `deploy/livekit.yaml`,
-  `deploy/kubernetes/` (kustomize; LiveKit with a UDP/TCP LoadBalancer).
-- Config via env; admin login local and/or OIDC. State is only Postgres: `pg_dump` backups documented.
-
-## 7. Updates
-
-### Windows sender: signed auto-update
-
-Options looked at: Velopack 1.2, `self_update` 1.4, cargo-dist's updater. None gives "never swap while the room is
-watching" or a server-controlled channel/pin, so the sender has a small updater on proven parts:
-
-- Release exe signed with **minisign 2** (SLH-DSA, post-quantum) with trusted comment `roomcast-sender <version>`;
-  public key compiled in; verified with `minisign-verify` 0.3.2; the secret key is only the Actions secret
-  `SENDER_SIGNING_KEY`.
-- GitHub Releases of `alee-ibrahim/roomcast`: `roomcast-sender.exe` (also the installer: installs per-user +
-  autostart on first run), `.minisig`, `roomcast-sender-update.json`. Stable = latest release, beta = newest
-  including pre-releases; `update_url` for a local mirror (venues without internet).
-- Admin sets channel (stable/beta) or hold per sender and sees each sender's version.
-- Check at start and every 6 h; download + verify in the background; apply only when the sender is **not the live
-  source** (or paused / next launch). Rename-swap + start new + wait 90 s for its health report, else restore the old
-  exe and never retry that version.
-- Future: Authenticode signing (certificate needed).
-
-### Server (Docker images)
-
-Tags `X.Y.Z`, `X.Y`, `latest`, `main`. Pin `ROOMCAST_VERSION`; `docker compose pull && docker compose up -d`
-**between events** (restarting LiveKit drops all streams for a few seconds; everything reconnects by itself).
-Watchtower-style tools: notify/monitor-only or a schedule outside event hours.
-
-## 8. Web app
-
-- **Viewer** `/r/<room>`: full-screen muted video, no controls, auto-recovering, seamless source switch,
-  diagnostics overlay.
-- **Admin** (shadcn, sidebar, phone-first): Overview, Rooms (Auto / Laptop / PC, live state, viewers), Room detail
-  (why this source, idle hand-over, QR on/off, QR + entrance link, senders with health, viewers with layer/latency),
-  Senders (status, version, update policy, CPU/GPU load), Viewers.
-- **Entrance display** `/display/<room>#key`: full-screen QR.
-
-## 9. Milestones
-
-| # | Scope | Done when |
+| # | Scope | Status / done when |
 |---|---|---|
-| M1 | Repo, PLAN, CI | done |
-| M2 | App on LiveKit: zero-touch access, auto source, tokens, presence, stats, admin | CI green, screenshots clean |
-| M3 | Latency CI with simulcast publisher, lk load test, netem | report sent |
-| M4 | Sender: simulcast hardware encode, WHIP to LiveKit, health metrics, overlays | Windows build green |
-| M5 | Deploy docs (local + cloud, tls internal, DNS-01) | `docker compose up` works end-to-end |
-| M6 | Field test with the manual guide; measure Quick Sync load with 3 layers | p95 < 500 ms on venue Wi-Fi, GPU < 5 % |
-| M7 | Sender auto-update in use | first signed release |
-| M8 | Hardening: Authenticode, metrics dashboards, NovaStar status if NovaStar provides a read command | |
+| M1 | Repo, CI, plan | done |
+| M2 | LiveKit relay, simulcast sender, zero-touch viewer | done in PR #1 (v4) |
+| M3 | v5: machines/channels, takeover, tray presenter UI, enrollment, admin rework | PR #1, CI green + screenshots clean |
+| M4 | Latency CI producing numbers | report with samples sent |
+| M5 | Field test: ThinkPad Quick Sync 3-layer load, venue Wi-Fi latency | p95 < 500 ms, GPU < 5 % |
+| M6 | First signed release; standby server drill | |
 
-## 10. Open decisions
+## 11. Open decisions
 
-1. Domain + DNS provider for local-mode HTTPS (decided later; `tls internal` meanwhile).
-2. NovaStar: ask NovaStar for a status/read-input command of the VX Pro protocol (would replace the heuristic).
-3. Idle hand-over default (off; per room).
-4. Audio: video only for now.
-5. Authenticode signing certificate.
+1. Domain + DNS provider for local-mode HTTPS (`tls internal` until then).
+2. NovaStar VX Pro: no public read-input command (TCP 15200 protocol covers brightness/presets only); takeover makes
+   it unnecessary for the laptop/PC case.
+3. Authenticode certificate.
+4. Later: audio, several shares per channel, Q&A.

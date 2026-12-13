@@ -53,12 +53,12 @@ export class RateLimiter {
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
 
-export async function audit(db: Db, actor: string, action: string, roomId: string | null, detail?: unknown) {
+export async function audit(db: Db, actor: string, action: string, machineId: string | null, detail?: unknown) {
   await db
-    .query("insert into audit_log (actor, action, room_id, detail) values ($1, $2, $3, $4)", [
+    .query("insert into audit_log (actor, action, machine_id, detail) values ($1, $2, $3, $4)", [
       actor,
       action,
-      roomId,
+      machineId,
       detail === undefined ? null : JSON.stringify(detail),
     ])
     .catch((err: unknown) => console.error("audit insert failed", err));

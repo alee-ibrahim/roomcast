@@ -48,26 +48,11 @@ export async function migrate(db: Db): Promise<void> {
   }
 }
 
-export type Source = "laptop" | "pc";
-export type SourceMode = "auto" | Source;
-export const SOURCES: readonly Source[] = ["laptop", "pc"] as const;
-
-export interface RoomRow {
-  id: string;
-  slug: string;
-  name: string;
-  live_source: SourceMode;
-  auto_idle_minutes: number;
-  epoch: number;
-  last_active_at: Date | null;
-  qr_secret: Buffer;
-  display_key_hash: string | null;
-  overlay_enabled: boolean;
-  created_at: Date;
-}
+export type Mode = "presenter" | "auto";
 
 export interface SenderStats {
   status?: string;
+  sharing?: string | null;
   cpuPct?: number | null;
   gpuEncodePct?: number | null;
   encodeMs?: number | null;
@@ -75,33 +60,37 @@ export interface SenderStats {
   layers?: { rid: string; width: number; height: number; kbps: number }[];
   encoder?: string | null;
   display?: string | null;
-  displayActive?: boolean;
   droppedFrames?: number | null;
 }
 
-export interface DeviceRow {
+export interface MachineRow {
   id: string;
-  room_id: string;
-  source: Source;
+  code: string;
   name: string;
+  mode: Mode;
+  publish_into: string | null;
   token_hash: string;
   token_prefix: string;
   created_at: Date;
   last_seen_at: Date | null;
   last_ip: string | null;
   revoked_at: Date | null;
+  qr_secret: Buffer;
+  epoch: number;
+  display_key_hash: string | null;
+  overlay_enabled: boolean;
+  last_active_at: Date | null;
   version: string | null;
   update_channel: "stable" | "beta";
   update_hold: boolean;
   update_pin: string | null;
   stats: SenderStats | null;
   stats_at: Date | null;
-  content_changed_at: Date | null;
 }
 
 export interface ViewerSessionRow {
   id: string;
-  room_id: string;
+  machine_id: string;
   epoch: number;
   created_at: Date;
   revoked_at: Date | null;
@@ -131,7 +120,7 @@ export interface ViewerStats {
 
 export interface ViewerStatsRow {
   id: string;
-  room_id: string;
+  machine_id: string;
   session_id: string | null;
   ip: string | null;
   user_agent: string | null;

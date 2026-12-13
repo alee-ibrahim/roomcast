@@ -6,7 +6,7 @@ routes `/lk/*` to LiveKit's WebSocket signalling). `ROOMCAST_MODE` picks default
 ## Local mode (default): a server on the venue LAN
 
 Phones on the venue Wi-Fi and the room machines talk to a small box on the LAN. No internet, no port forwarding,
-no access gate: anyone on the venue network who opens a room's link watches it.
+no access gate: anyone on the venue network who opens a machine's link watches it. One central server serves all rooms; see PLAN.md §5 for sizing and a standby box.
 
 1. A machine with Docker (2–4 cores, 4 GB RAM), fixed LAN IP, e.g. `192.168.10.20`.
 2. `deploy/compose/.env` from `.env.example`: `ROOMCAST_MODE=local`, `MEDIA_HOST=192.168.10.20`,
@@ -21,7 +21,8 @@ no access gate: anyone on the venue network who opens a room's link watches it.
      plugin) writes `fullchain.pem` / `privkey.pem` to `deploy/compose/certs/` and you set
      `CADDY_TLS=tls /certs/fullchain.pem /certs/privkey.pem`, or build Caddy with your DNS provider's module
      (`xcaddy build --with github.com/caddy-dns/<provider>`) and use `CADDY_TLS=tls { dns <provider> {env.DNS_API_TOKEN} }`.
-4. `docker compose up -d`, open `https://<DOMAIN>/admin`, create rooms, add senders.
+4. `docker compose up -d`, open `https://<DOMAIN>/admin`, add machines (or set `ENROLL_KEY` in `.env` so tray apps
+   register themselves).
 
 ### LAN checklist
 
@@ -30,13 +31,13 @@ no access gate: anyone on the venue network who opens a room's link watches it.
 | Guest Wi-Fi reaches the server on TCP 443 (and 80), **UDP 7882** and **TCP 7881** | client isolation usually blocks only client↔client, but guest VLANs often block the LAN |
 | Room machines reach the server on TCP 443, UDP 7882 / TCP 7881 | WHIP signalling + media |
 | Wi-Fi capacity: ~3 Mbps per viewer on good Wi-Fi (weak phones drop to 1.5 / 0.4 Mbps automatically) | 30 viewers ≈ 90 Mbps of airtime per room |
-| Optional: captive portal links to the rooms; entrance display shows a Wi-Fi-join QR (`WIFI:T:WPA;S:<ssid>;P:<pass>;;`) | join Wi-Fi, then scan the room QR |
+| Optional: captive portal links to the viewer pages; entrance display shows a Wi-Fi-join QR (`WIFI:T:WPA;S:<ssid>;P:<pass>;;`) | join Wi-Fi, then scan the screen's QR |
 
 ## Cloud mode: a public VPS
 
 `ROOMCAST_MODE=cloud`, `MEDIA_HOST=<public IP>`, `DOMAIN` pointing at the VPS, `CADDY_TLS` empty (automatic
 certificates). Open TCP 80/443, **UDP 7882** and **TCP 7881**. Rolling QR codes are on: a scan keeps working while
-the room is in use and ends `ROOM_IDLE_EXPIRY_HOURS` (default 12) after the room was last live.
+the channel is in use and ends `CHANNEL_IDLE_EXPIRY_HOURS` (default 12) after it last showed a live picture.
 
 Very restrictive networks: enable LiveKit's embedded TURN in `deploy/livekit.yaml` (`turn:` section; TLS 5349 or
 443 on a second IP, UDP 3478).
@@ -57,9 +58,15 @@ update **between events**: `docker compose pull && docker compose up -d`. Restar
 a few seconds (senders and phones reconnect by themselves); restarting the app briefly interrupts source switching.
 With Watchtower or similar, use monitor/notify mode or a schedule outside event hours. Migrations run at app start.
 
+## Standby server
+
+Keep a second box (or VM) with the same `deploy/compose` folder and `.env`, restore the primary's nightly `pg_dump`
+into it, and switch the domain's DNS record (or a virtual IP) and `MEDIA_HOST` over when needed. Tray apps and phones
+reconnect by themselves; links and QR codes stay valid because they live in the database.
+
 ## Backups
 
-All state is in Postgres (rooms, senders, viewer stats). Nightly:
+All state is in Postgres (machines, links, viewer stats). Nightly:
 `docker compose exec postgres pg_dump -U roomcast roomcast | gzip > roomcast-$(date +%F).sql.gz`, copies kept off
 the box. Restore: `gunzip -c file.sql.gz | docker compose exec -T postgres psql -U roomcast roomcast`.
 

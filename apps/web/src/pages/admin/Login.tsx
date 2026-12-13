@@ -48,7 +48,7 @@ export function LoginPage() {
         <CardHeader className="items-center text-center">
           <img src="/icon.svg" alt="" className="mx-auto mb-1 size-10" />
           <CardTitle className="text-lg">Sign in to roomcast</CardTitle>
-          <CardDescription>Manage rooms, senders and viewers.</CardDescription>
+          <CardDescription>Manage machines, links and viewers.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {error && (
