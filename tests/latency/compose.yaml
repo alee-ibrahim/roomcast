@@ -1,0 +1,46 @@
+# Stack for the CI latency test: everything on the host network, so all media goes over the loopback interface
+# (where the test applies tc netem) and the browsers, relay and app share one clock.
+name: roomcast-latency
+
+services:
+  postgres:
+    image: postgres:19.0-alpine3.25
+    network_mode: host
+    environment:
+      POSTGRES_USER: roomcast
+      POSTGRES_PASSWORD: roomcast
+      POSTGRES_DB: roomcast
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U roomcast -d roomcast"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    image: roomcast:ci
+    network_mode: host
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://roomcast:roomcast@127.0.0.1:5432/roomcast
+      PUBLIC_URL: http://127.0.0.1:8080
+      SESSION_SECRET: ci-session-secret-ci-session-secret-0123
+      MEDIAMTX_URL: http://127.0.0.1:8889
+      MEDIAMTX_API_URL: http://127.0.0.1:9997
+      MEDIAMTX_API_PASSWORD: ci-api-password-0123
+      MEDIAMTX_HOOK_KEY: ci-hook-key-0123456
+      ADMIN_EMAIL: admin@example.org
+      ADMIN_PASSWORD: ci-admin-password
+      ROOMCAST_MODE: local
+      TRUST_PROXY: "false"
+      SEED_DEVICE_TOKEN: ${SEED_DEVICE_TOKEN}
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.22.1
+    network_mode: host
+    environment:
+      MTX_AUTHHTTPADDRESS: http://127.0.0.1:8080/internal/mediamtx/auth?key=ci-hook-key-0123456
+      MTX_WEBRTCIPSFROMINTERFACES: "yes"
+    volumes:
+      - ../../deploy/mediamtx.yml:/mediamtx.yml:ro

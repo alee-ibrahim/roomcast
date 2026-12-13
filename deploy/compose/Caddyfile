@@ -1,0 +1,13 @@
+# HTTPS in front of the roomcast app.
+#   Cloud mode: leave CADDY_TLS empty -> automatic certificates (Let's Encrypt, HTTP-01; ports 80/443 public).
+#   Local mode: the domain points at a LAN IP, so HTTP-01 cannot work. Either
+#     - CADDY_TLS="tls /certs/fullchain.pem /certs/privkey.pem" with a certificate you obtained via DNS-01, or
+#     - a Caddy build with your DNS provider's module and CADDY_TLS="tls { dns <provider> <token> }" (docs/deploy.md).
+{$DOMAIN} {
+	{$CADDY_TLS}
+	encode zstd gzip
+	reverse_proxy app:8080 {
+		# server-sent events (live source switching) must not be buffered
+		flush_interval -1
+	}
+}

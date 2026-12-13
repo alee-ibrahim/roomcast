@@ -1,0 +1,70 @@
+# End-to-end latency and load test: synthetic WHIP publisher -> app -> MediaMTX -> headless Chromium viewers,
+# baseline / 30 / 100 viewers / tc netem impairment. Report: artifact "latency-report" + job summary.
+name: Latency
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: "Comma-separated subset (baseline,30-viewers,100-viewers,netem-1pct,netem-3pct); empty = all"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: latency-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  latency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SEED_DEVICE_TOKEN: rcd_ci_publisher_token_0123456789abcdef
+      SCENARIOS: ${{ github.event.inputs.scenarios }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: node pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: roomcast:ci
+          cache-from: type=gha
+      - name: Start the stack (host network)
+        working-directory: tests/latency
+        run: |
+          docker compose up -d
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8080/healthz && break; sleep 1; done
+          docker compose exec -T app node dist/seed-demo.mjs
+      - name: Install Chromium
+        run: pnpm --filter @roomcast/web exec playwright install --with-deps chromium
+      - name: Run latency scenarios
+        working-directory: apps/web
+        env:
+          BASE_URL: http://127.0.0.1:8080
+          RESULTS_DIR: ${{ github.workspace }}/latency-results
+        run: pnpm exec playwright test -c e2e/latency.config.ts
+      - name: Job summary
+        if: always()
+        run: cat latency-results/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Stack logs
+        if: always()
+        working-directory: tests/latency
+        run: mkdir -p ../../latency-results && docker compose logs --no-color --tail 300 > ../../latency-results/stack.log 2>&1 || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: latency-report
+          path: latency-results/
+          retention-days: 30

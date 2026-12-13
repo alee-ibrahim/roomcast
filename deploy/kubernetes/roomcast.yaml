@@ -1,0 +1,185 @@
+# roomcast on Kubernetes: app (2 replicas) + MediaMTX (1 replica, holds the live media sessions).
+# Postgres is not included: point DATABASE_URL at your own (CloudNativePG, a managed DB, ...) and back it up.
+# Secrets: secret.example.yaml (or your secret manager -> Secret "roomcast").
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: roomcast
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: roomcast
+  namespace: roomcast
+data:
+  ROOMCAST_MODE: cloud
+  PUBLIC_URL: https://cast.example.org
+  MEDIAMTX_URL: http://mediamtx:8889
+  MEDIAMTX_API_URL: http://mediamtx:9997
+  VIEWER_MAX_HOURS: "4"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: roomcast
+  namespace: roomcast
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: roomcast }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: roomcast }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: ghcr.io/alee-ibrahim/roomcast:latest
+          ports:
+            - { name: http, containerPort: 8080 }
+          envFrom:
+            - configMapRef: { name: roomcast }
+            - secretRef: { name: roomcast }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: roomcast
+  namespace: roomcast
+spec:
+  selector: { app.kubernetes.io/name: roomcast }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mediamtx
+  namespace: roomcast
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: mediamtx }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mediamtx }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mediamtx
+          image: bluenviron/mediamtx:1.22.1
+          env:
+            - name: MEDIAMTX_HOOK_KEY
+              valueFrom: { secretKeyRef: { name: roomcast, key: MEDIAMTX_HOOK_KEY } }
+            - name: MTX_AUTHHTTPADDRESS
+              value: http://roomcast.roomcast.svc/internal/mediamtx/auth?key=$(MEDIAMTX_HOOK_KEY)
+            # The public address of the LoadBalancer below (IP or DNS name), as phones and senders reach it.
+            - name: MTX_WEBRTCADDITIONALHOSTS
+              value: media.example.org
+            - name: MTX_WEBRTCIPSFROMINTERFACES
+              value: "no"
+          ports:
+            - { name: webrtc-http, containerPort: 8889 }
+            - { name: api, containerPort: 9997 }
+            - { name: metrics, containerPort: 9998 }
+            - { name: ice-udp, containerPort: 8189, protocol: UDP }
+            - { name: ice-tcp, containerPort: 8189, protocol: TCP }
+          volumeMounts:
+            - { name: config, mountPath: /mediamtx.yml, subPath: mediamtx.yml, readOnly: true }
+          resources:
+            requests: { cpu: 200m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: config
+          configMap: { name: mediamtx }
+---
+# WHIP/WHEP signalling + API: cluster-internal only (the app talks to it).
+apiVersion: v1
+kind: Service
+metadata:
+  name: mediamtx
+  namespace: roomcast
+spec:
+  selector: { app.kubernetes.io/name: mediamtx }
+  ports:
+    - { name: webrtc-http, port: 8889, targetPort: webrtc-http }
+    - { name: api, port: 9997, targetPort: api }
+    - { name: metrics, port: 9998, targetPort: metrics }
+---
+# ICE media: the one port senders and phones must reach. externalTrafficPolicy Local keeps client addresses.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mediamtx-ice
+  namespace: roomcast
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector: { app.kubernetes.io/name: mediamtx }
+  ports:
+    - { name: ice-udp, port: 8189, targetPort: 8189, protocol: UDP }
+    - { name: ice-tcp, port: 8189, targetPort: 8189, protocol: TCP }
+---
+# HTTPS for the app. Any ingress / Gateway API route works; it must not buffer responses (server-sent events).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: roomcast
+  namespace: roomcast
+spec:
+  rules:
+    - host: cast.example.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: roomcast, port: { name: http } }
+  tls:
+    - hosts: [cast.example.org]
+      secretName: roomcast-tls
+---
+# Only the app may call MediaMTX's HTTP ports; ICE is open to everyone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mediamtx
+  namespace: roomcast
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: mediamtx }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: roomcast }
+      ports:
+        - { port: 8889, protocol: TCP }
+        - { port: 9997, protocol: TCP }
+    - ports:
+        - { port: 8189, protocol: UDP }
+        - { port: 8189, protocol: TCP }

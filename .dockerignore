@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/target
+sender
+deploy
+docs
+.git
+.github
+**/screenshots
+**/latency-results
+**/test-results

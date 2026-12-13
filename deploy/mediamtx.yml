@@ -1,0 +1,55 @@
+# MediaMTX config for roomcast (MediaMTX 1.22.x). Only WebRTC (WHIP in, WHEP out) is enabled.
+# Values that differ per install come from environment variables (MTX_<KEY>), see deploy/compose/compose.yaml:
+#   MTX_AUTHHTTPADDRESS          http://app:8080/internal/mediamtx/auth?key=<MEDIAMTX_HOOK_KEY>
+#   MTX_WEBRTCADDITIONALHOSTS    address(es) phones and senders use to reach this box: LAN IP (local mode) or
+#                                public IP / DNS name (cloud mode), comma-separated
+#   MTX_WEBRTCIPSFROMINTERFACES  "no" in containers on a bridge network (their own IPs are useless to clients)
+
+logLevel: info
+logDestinations: [stdout]
+
+# Every publish/read/api request is checked by the roomcast app.
+authMethod: http
+authHTTPAddress: http://app:8080/internal/mediamtx/auth?key=change-me
+authHTTPExclude: []
+
+# Control API (live state, viewer counts, kick) and Prometheus metrics: internal network only, authenticated
+# through the hook with MEDIAMTX_API_USER / MEDIAMTX_API_PASSWORD.
+api: yes
+apiAddress: :9997
+metrics: yes
+metricsAddress: :9998
+pprof: no
+playback: no
+
+rtsp: no
+rtmp: no
+hls: no
+srt: no
+moq: no
+
+webrtc: yes
+# WHIP/WHEP signalling: reached only by the roomcast app, never exposed.
+webrtcAddress: :8889
+webrtcAllowOrigins: ["*"]
+# ICE media: the only port that must be reachable by senders and phones (UDP, plus TCP as a fallback).
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: no
+webrtcAdditionalHosts: []
+# Optional TURN servers for restrictive networks (cloud mode), e.g.
+#   - url: turns:turn.example.org:5349
+#     username: AUTH_SECRET
+#     password: <coturn static-auth-secret>
+webrtcICEServers2: []
+webrtcHandshakeTimeout: 10s
+webrtcTrackGatherTimeout: 2s
+
+pathDefaults:
+  source: publisher
+  # A sender that reconnects replaces its own stale session instead of being refused.
+  overridePublisher: yes
+
+paths:
+  # <room-slug>/<laptop|pc>
+  "~^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]/(laptop|pc)$": {}
