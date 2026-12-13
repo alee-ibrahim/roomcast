@@ -3,12 +3,21 @@ import { Hono, type Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { CODE_RE, freeCode, machineByCode, newQrSecret, qrUrl, sessionValid } from "../channels.ts";
+import {
+  CODE_RE,
+  disconnectViewers,
+  freeCode,
+  machineByCode,
+  newPairingCode,
+  normalizePairingCode,
+  qrInfo,
+  sessionValid,
+} from "../channels.ts";
 import { type Deps, RateLimiter, audit, clientIp } from "../context.ts";
 import type { MachineRow, ViewerSessionRow } from "../db.ts";
 import type { ChannelLive } from "../live.ts";
 import { lkRoom, sourceIdentity, viewerIdentity } from "../livekit.ts";
-import { randomToken, safeEqual, sha256, verifyQrToken } from "../tokens.ts";
+import { randomToken, safeEqual, sha256 } from "../tokens.ts";
 import { updateWhen } from "../updates.ts";
 
 const viewerCookie = (code: string) => `rc_v_${code.replace(/-/g, "_")}`;
@@ -59,20 +68,22 @@ export function viewerRoutes(deps: Deps) {
   const { cfg, db, relay, live, signer } = deps;
   const app = new Hono();
   const joinLimiter = new RateLimiter(60, 60_000);
+  // Code guesses: 10 a minute per address (31^6 ≈ 900 million codes).
+  const pairLimiter = new RateLimiter(10, 60_000);
   const enrollLimiter = new RateLimiter(10, 60_000);
 
   /**
-   * Who may watch a channel. Local mode: anyone who can reach the server (the venue network is the gate).
-   * Cloud mode (rolling QR): a session cookie from a QR scan, valid while the channel is in use.
+   * Who may watch a channel. Access off: anyone who can reach the server (the venue network is the gate).
+   * Pairing: a session cookie from entering the channel's code (or scanning its QR), valid until disconnected.
    */
   async function access(c: Context, code: string) {
     const m = await machineByCode(db, code);
     if (!m) return { error: "not_found" as const };
-    if (!cfg.qrRotation) return { machine: m, session: null };
+    if (!cfg.pairing) return { machine: m, session: null };
     const claims = await signer.verifyViewer(getCookie(c, viewerCookie(code)));
     if (!claims || claims.room !== m.id) return { error: "no_session" as const, machine: m };
     const s = (await db.query<ViewerSessionRow>("select * from viewer_sessions where id = $1", [claims.sid])).rows[0];
-    if (!sessionValid(cfg, m, s, claims.epoch)) return { error: "ended" as const, machine: m };
+    if (!sessionValid(m, s, claims.epoch)) return { error: "ended" as const, machine: m };
     return { machine: m, session: s };
   }
 
@@ -81,20 +92,24 @@ export function viewerRoutes(deps: Deps) {
       ? { room: ch.room, source: ch.source, identity: ch.source ? sourceIdentity(ch.source) : null, online: ch.online }
       : { room: lkRoom(m.code), source: null, identity: null, online: false };
 
-  // QR target. Rolling mode: checks the time-window token, creates a session, sets the cookie. Then the viewer.
-  app.get("/j/:code", async (c) => {
+  // Links from older QR codes / printed signs.
+  app.get("/j/:code", (c) => {
     const code = c.req.param("code");
-    if (!CODE_RE.test(code)) return c.notFound();
-    if (!cfg.qrRotation) return c.redirect(`/s/${code}`, 302);
+    return CODE_RE.test(code) ? c.redirect(`/s/${code}`, 302) : c.notFound();
+  });
+
+  // Pairing: the viewer page posts the code from ?c= (QR scan) or from the code form; a right code sets the cookie.
+  app.post("/api/channels/:code/pair", async (c) => {
+    c.header("cache-control", "no-store");
+    const code = c.req.param("code");
     const ip = clientIp(c, cfg.TRUST_PROXY);
-    if (!joinLimiter.allow(ip)) return c.redirect(`/s/${code}?e=busy`, 302);
-    const existing = await access(c, code);
-    if ("session" in existing && existing.session) return c.redirect(`/s/${code}`, 302);
+    if (!pairLimiter.allow(ip)) return c.json({ error: "busy" }, 429);
     const m = await machineByCode(db, code);
-    if (!m) return c.redirect(`/s/${code}?e=unknown`, 302);
-    if (!verifyQrToken(c.req.query("t") ?? "", m.qr_secret, m.code, m.epoch, Date.now(), cfg.QR_WINDOW_SECONDS)) {
-      return c.redirect(`/s/${code}?e=expired`, 302);
-    }
+    if (!m) return c.json({ error: "not_found" }, 404);
+    if (!cfg.pairing) return c.json({ ok: true });
+    const body = (await c.req.json().catch(() => ({}))) as { code?: unknown };
+    const typed = normalizePairingCode(typeof body.code === "string" ? body.code : "");
+    if (!typed || !m.pairing_code || !safeEqual(typed, m.pairing_code)) return c.json({ error: "wrong_code" }, 401);
     const id = randomUUID();
     await db.query("insert into viewer_sessions (id, machine_id, epoch, ip, user_agent) values ($1, $2, $3, $4, $5)", [
       id,
@@ -110,7 +125,7 @@ export function viewerRoutes(deps: Deps) {
       path: "/",
       maxAge: COOKIE_MAX_AGE,
     });
-    return c.redirect(`/s/${code}`, 302);
+    return c.json({ ok: true });
   });
 
   // NTP-style clock sync for diagnostics (viewers and senders).
@@ -136,7 +151,7 @@ export function viewerRoutes(deps: Deps) {
     return c.json({ channel: { name: r.machine.name, code }, viewerId, livekitUrl: cfg.livekitPublicUrl, token, ...st });
   });
 
-  // Server-sent events: what the channel shows now; "ended" only when rolling-QR access ran out or was revoked.
+  // Server-sent events: what the channel shows now; "ended" when this viewer was disconnected (pairing mode).
   app.get("/api/channels/:code/events", async (c) => {
     const code = c.req.param("code");
     const r = await access(c, code);
@@ -158,7 +173,7 @@ export function viewerRoutes(deps: Deps) {
           if (r.session) {
             const fresh = await machineByCode(db, code);
             const s = (await db.query<ViewerSessionRow>("select * from viewer_sessions where id = $1", [r.session.id])).rows[0];
-            if (!fresh || !sessionValid(cfg, fresh, s, r.session.epoch)) {
+            if (!fresh || !sessionValid(fresh, s, r.session.epoch)) {
               await stream.writeSSE({ event: "ended", data: JSON.stringify({ reason: "session_ended" }) });
               break;
             }
@@ -222,7 +237,7 @@ export function viewerRoutes(deps: Deps) {
     const m = await machineByCode(db, c.req.param("code"));
     const key = c.req.query("k") ?? "";
     if (!m || !m.display_key_hash || sha256(key) !== m.display_key_hash) return c.json({ error: "unauthorized" }, 401);
-    return c.json({ channel: { name: m.name, code: m.code }, ...qrUrl(cfg, m) });
+    return c.json({ channel: { name: m.name, code: m.code }, ...qrInfo(cfg, m) });
   });
 
   // Self-registration of a tray app with the shared ENROLL_KEY: creates a presenter machine, returns its token.
@@ -237,8 +252,9 @@ export function viewerRoutes(deps: Deps) {
     const id = randomUUID();
     const code = await freeCode(db);
     await db.query(
-      `insert into machines (id, code, name, token_hash, token_prefix, qr_secret, last_ip) values ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, code, body.data.name, sha256(token), token.slice(0, 10), newQrSecret(), clientIp(c, cfg.TRUST_PROXY)],
+      `insert into machines (id, code, name, token_hash, token_prefix, pairing_code, pairing_rotated_at, last_ip)
+       values ($1, $2, $3, $4, $5, $6, now(), $7)`,
+      [id, code, body.data.name, sha256(token), token.slice(0, 10), newPairingCode(), clientIp(c, cfg.TRUST_PROXY)],
     );
     await audit(db, `enroll:${body.data.name}`, "machine.enroll", id, { code });
     return c.json({ token, code }, 201);
@@ -252,17 +268,16 @@ export function viewerRoutes(deps: Deps) {
       const hb = heartbeatSchema.safeParse(await c.req.json().catch(() => ({})));
       if (hb.success) await db.query("update machines set stats = $2, stats_at = now() where id = $1", [m.id, JSON.stringify(hb.data)]);
     }
-    const target = m.publish_into
-      ? (await db.query<{ code: string; name: string }>("select code, name from machines where id = $1 and revoked_at is null", [m.publish_into])).rows[0]
-      : undefined;
+    const target = await takeoverTarget(m);
     return c.json({
       machine: { name: m.name, code: m.code, mode: m.mode },
       // Takeover: this machine appears in that channel while it is live.
-      publishInto: target ?? null,
+      publishInto: target ? { code: target.code, name: target.name } : null,
       overlay: m.overlay_enabled,
       isLive: live.isShown(m.code),
       viewers: live.watching(m.code),
-      qr: qrUrl(cfg, target ? { ...m, code: target.code } : m),
+      // The QR (and pairing code) of the channel people watch this machine in.
+      qr: qrInfo(cfg, target ?? m),
       now: Date.now(),
       update: {
         channel: m.update_channel,
@@ -271,6 +286,35 @@ export function viewerRoutes(deps: Deps) {
         ...updateWhen({ idleMinutes: cfg.UPDATE_IDLE_MINUTES, window: cfg.UPDATE_WINDOW }, m),
       },
     });
+  });
+
+  /** The channel a machine takes over (publishes into), if any. */
+  async function takeoverTarget(m: MachineRow): Promise<MachineRow | undefined> {
+    if (!m.publish_into) return undefined;
+    return (await db.query<MachineRow>("select * from machines where id = $1 and revoked_at is null", [m.publish_into])).rows[0];
+  }
+
+  // Tray app: a presenter starts a new share session -> new pairing code, the previous audience is disconnected.
+  // Not when it takes over another channel (that channel's audience stays).
+  app.post("/api/device/session", async (c) => {
+    const m = await machineFromRequest(deps, c);
+    if (!m) return c.json({ error: "unauthorized" }, 401);
+    if (m.mode !== "presenter" || m.publish_into || !cfg.pairing) return c.json({ changed: false });
+    const r = await disconnectViewers(deps, m.id, true);
+    await audit(db, `device:${m.name}`, "channel.new_session", m.id, { removed: r?.removed ?? 0 });
+    return c.json({ changed: true, qr: r ? qrInfo(cfg, r.machine) : null });
+  });
+
+  // Tray app: "Disconnect all viewers" / "Disconnect all & new code" for the channel its QR shows.
+  app.post("/api/device/disconnect", async (c) => {
+    const m = await machineFromRequest(deps, c);
+    if (!m) return c.json({ error: "unauthorized" }, 401);
+    const body = (await c.req.json().catch(() => ({}))) as { newCode?: unknown };
+    const channel = (await takeoverTarget(m)) ?? m;
+    const r = await disconnectViewers(deps, channel.id, body.newCode === true && cfg.pairing);
+    if (!r) return c.json({ error: "not_found" }, 404);
+    await audit(db, `device:${m.name}`, "channel.disconnect_viewers", channel.id, { removed: r.removed, newCode: body.newCode === true });
+    return c.json({ removed: r.removed, qr: qrInfo(cfg, r.machine) });
   });
 
   return app;

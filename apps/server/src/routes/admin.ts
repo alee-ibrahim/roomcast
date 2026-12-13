@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
-import { CODE_RE, freeCode, newQrSecret, qrUrl, removeViewers } from "../channels.ts";
+import { CODE_RE, disconnectViewers, freeCode, newPairingCode, qrInfo, removeViewers, rotatePairingCode } from "../channels.ts";
 import { type AppEnv, type Deps, audit } from "../context.ts";
 import type { MachineRow, ViewerStatsRow } from "../db.ts";
 import { lkRoom, sourceIdentity } from "../livekit.ts";
@@ -93,7 +93,7 @@ export function adminRoutes(deps: Deps) {
     return c.json({
       relayOk: live.relayOk || cfg.DEMO_MEDIA,
       mode: cfg.ROOMCAST_MODE,
-      qrRotation: cfg.qrRotation,
+      accessMode: cfg.ACCESS_MODE,
       enrollment: Boolean(cfg.ENROLL_KEY),
       machines: ms.length,
       machinesOnline: online,
@@ -121,8 +121,9 @@ export function adminRoutes(deps: Deps) {
     const code = body.data.code ?? (await freeCode(db));
     try {
       await db.query(
-        "insert into machines (id, code, name, mode, token_hash, token_prefix, qr_secret) values ($1, $2, $3, $4, $5, $6, $7)",
-        [id, code, body.data.name, body.data.mode, sha256(token), token.slice(0, 10), newQrSecret()],
+        `insert into machines (id, code, name, mode, token_hash, token_prefix, pairing_code, pairing_rotated_at)
+         values ($1, $2, $3, $4, $5, $6, $7, now())`,
+        [id, code, body.data.name, body.data.mode, sha256(token), token.slice(0, 10), newPairingCode()],
       );
     } catch (err) {
       if ((err as { code?: string }).code === "23505") return c.json({ error: "code_taken" }, 409);
@@ -149,7 +150,7 @@ export function adminRoutes(deps: Deps) {
     ).rows;
     return c.json({
       ...machineJson(m),
-      qr: qrUrl(cfg, m),
+      qr: qrInfo(cfg, m),
       takers: takers.map((t) => ({ ...t, live: live.isShown(t.code) })),
       viewerList: viewers.map(viewerJson),
       viewerStats: {
@@ -276,16 +277,22 @@ export function adminRoutes(deps: Deps) {
     return c.json({ url: `${cfg.PUBLIC_URL}/display/${m.code}#${key}` });
   });
 
-  // Rolling-QR mode: new epoch, so every viewer of the channel has to scan again; everyone is disconnected now.
-  app.post("/machines/:id/revoke-viewers", async (c) => {
-    const m = (await db.query<MachineRow>("update machines set epoch = epoch + 1 where id = $1 returning *", [c.req.param("id")])).rows[0];
+  // Disconnect every viewer of the channel now (new epoch: they need the code again), optionally with a new code.
+  app.post("/machines/:id/disconnect-viewers", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { newCode?: unknown };
+    const newCode = body.newCode === true && cfg.pairing;
+    const r = await disconnectViewers(deps, c.req.param("id"), newCode);
+    if (!r) return c.json({ error: "not_found" }, 404);
+    await audit(db, c.get("admin").email, "channel.disconnect_viewers", r.machine.id, { removed: r.removed, newCode });
+    return c.json({ removed: r.removed });
+  });
+
+  // New pairing code; viewers who are in keep watching.
+  app.post("/machines/:id/new-code", async (c) => {
+    const m = await rotatePairingCode(db, c.req.param("id"));
     if (!m) return c.json({ error: "not_found" }, 404);
-    await db.query("update viewer_sessions set revoked_at = now() where machine_id = $1 and revoked_at is null", [m.id]);
-    await live.refresh();
-    const ch = live.get(m.code);
-    const removed = ch ? await removeViewers(relay, ch.room, m.code).catch(() => 0) : 0;
-    await audit(db, c.get("admin").email, "channel.revoke_viewers", m.id, { removed });
-    return c.json({ removed });
+    await audit(db, c.get("admin").email, "channel.new_code", m.id);
+    return c.json({ qr: qrInfo(cfg, m) });
   });
 
   app.get("/viewers", async (c) => {

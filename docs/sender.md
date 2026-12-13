@@ -20,20 +20,24 @@ to the media address.
 
 - **Share a screen** ▸ a display (or the `region` from the config), **Share a window** ▸ an open window.
 - While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared screen.
-  With **Show QR code on screen** the machine's QR appears in a corner so people can scan it. Neither the pill nor
-  the QR is part of the stream.
-- **Copy link** puts the link on the clipboard (to paste into a chat or a slide).
+  With **Show QR code on screen** the machine's QR and its pairing code appear in a corner so people can scan it, or
+  open the link and type the code. Neither the pill nor the QR is part of the stream.
+- Each new share session gets a new code; the previous audience is disconnected.
+- **Copy link** puts the link on the clipboard (to paste into a chat or a slide); people still need the code.
+- **Disconnect all viewers** / **Disconnect all & new code**: everyone stops now and needs the (new) code again.
 - **Stop sharing** ends it; phones show "Waiting for the screen to be shared" and start again by themselves next time.
 
 ## Always-on mode (fixed installs)
 
 Set in the admin (machine → Mode). The app shares `display` (and `region`, e.g. the 9:16 part of an LED wall) from
-boot, reconnects forever and needs nobody. **Pause** exists for maintenance only.
+boot, reconnects forever and needs nobody. **Pause** exists for maintenance only. Its code changes daily (server
+`PAIRING_ROTATE_AT`, default 04:00); phones already watching keep watching.
 
 ## Takeover (laptop + PC on one wall)
 
 In the admin, set the laptop to *take over* the PC's link. While the laptop shares, phones on the PC's link see the
-laptop; when it stops, the PC's picture returns. One printed QR (the PC's) is enough for the wall.
+laptop; when it stops, the PC's picture returns. One QR and code (the PC's) is enough for the wall: the laptop's overlay
+shows the PC's, and its disconnect actions act on the PC's channel.
 
 ## Quality and load
 
@@ -62,5 +66,3 @@ Tag `vX.Y.Z` (or `vX.Y.Z-beta.N`) with `sender/Cargo.toml` at the same version. 
 `windows-latest`, signs with the `SENDER_SIGNING_KEY` secret (minisign secret key; public key in
 `sender/update-pubkey.txt`) and publishes the exe, its `.minisig` and `roomcast-sender-update.json`. A mirror for
 `update_url` serves `latest/`, `beta/` and `v<version>/` folders with those three files.
-
-Future: Authenticode signing (needs a code-signing certificate).

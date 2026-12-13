@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { randomCode, sessionValid } from "../src/channels.ts";
+import { randomCode, qrInfo, sessionValid } from "../src/channels.ts";
 import { loadConfig } from "../src/config.ts";
 import { computeChannels } from "../src/live.ts";
 import { type LkRoomPresence, summarize } from "../src/livekit.ts";
@@ -72,53 +72,60 @@ const base = {
 };
 
 describe("config", () => {
-  it("defaults to local mode with static QR codes and LiveKit behind /lk", () => {
+  it("defaults to local mode, pairing codes and LiveKit behind /lk", () => {
     const c = loadConfig(base);
-    expect(c.qrRotation).toBe(false);
+    expect(c.pairing).toBe(true);
+    expect(c.PAIRING_ROTATE_AT).toBe("04:00");
     expect(c.livekitPublicUrl).toBe("wss://cast.example.org/lk");
   });
-  it("turns rolling QR codes on in cloud mode unless overridden", () => {
-    expect(loadConfig({ ...base, ROOMCAST_MODE: "cloud" }).qrRotation).toBe(true);
-    expect(loadConfig({ ...base, ROOMCAST_MODE: "cloud", QR_ROTATION: "false" }).qrRotation).toBe(false);
+  it("can switch access control off", () => {
+    expect(loadConfig({ ...base, ACCESS_MODE: "off" }).pairing).toBe(false);
   });
 });
 
-describe("rolling-QR sessions have no fixed lifetime", () => {
-  const cfg = loadConfig({ ...base, ROOMCAST_MODE: "cloud", CHANNEL_IDLE_EXPIRY_HOURS: "12" });
-  const now = Date.now();
-  const m = {
-    id: "m",
-    code: "k7m2",
-    name: "x",
-    mode: "presenter" as const,
-    publish_into: null,
-    token_hash: "",
-    token_prefix: "",
-    created_at: new Date(0),
-    last_seen_at: null,
-    last_ip: null,
-    revoked_at: null,
-    qr_secret: Buffer.alloc(32),
-    epoch: 2,
-    display_key_hash: null,
-    overlay_enabled: true,
-    last_active_at: new Date(now - 60_000),
-    version: null,
-    update_channel: "stable" as const,
-    update_hold: false,
-    update_pin: null,
-    update_idle_minutes: null,
-    update_window: null,
-    stats: null,
-    stats_at: null,
-  };
-  const s = { id: "s", machine_id: "m", epoch: 2, created_at: new Date(now - 30 * 86400_000), revoked_at: null, ip: null, user_agent: null, last_seen_at: null };
-  it("stays valid weeks later while the channel is in use", () => {
-    expect(sessionValid(cfg, m, s, 2, now)).toBe(true);
+const machine = {
+  id: "m",
+  code: "k7m2",
+  name: "x",
+  mode: "presenter" as const,
+  publish_into: null,
+  token_hash: "",
+  token_prefix: "",
+  created_at: new Date(0),
+  last_seen_at: null,
+  last_ip: null,
+  revoked_at: null,
+  epoch: 2,
+  display_key_hash: null,
+  overlay_enabled: true,
+  pairing_code: "K7M2QX",
+  pairing_rotated_at: null,
+  version: null,
+  update_channel: "stable" as const,
+  update_hold: false,
+  update_pin: null,
+  update_idle_minutes: null,
+  update_window: null,
+  stats: null,
+  stats_at: null,
+};
+
+describe("viewer sessions last until disconnected", () => {
+  const s = { id: "s", machine_id: "m", epoch: 2, created_at: new Date(Date.now() - 300 * 86400_000), revoked_at: null, ip: null, user_agent: null, last_seen_at: null };
+  it("stay valid with no time limit, also after a new code (same epoch)", () => {
+    expect(sessionValid(machine, s, 2)).toBe(true);
+    expect(sessionValid({ ...machine, pairing_code: "ABCDEF" }, s, 2)).toBe(true);
   });
-  it("ends after the channel was idle for the configured time, on revoke or a new epoch", () => {
-    expect(sessionValid(cfg, { ...m, last_active_at: new Date(now - 13 * 3600_000) }, s, 2, now)).toBe(false);
-    expect(sessionValid(cfg, m, { ...s, revoked_at: new Date() }, 2, now)).toBe(false);
-    expect(sessionValid(cfg, { ...m, epoch: 3 }, s, 2, now)).toBe(false);
+  it("end when disconnected: revoked, or a new epoch", () => {
+    expect(sessionValid(machine, { ...s, revoked_at: new Date() }, 2)).toBe(false);
+    expect(sessionValid({ ...machine, epoch: 3 }, s, 2)).toBe(false);
+    expect(sessionValid(machine, { ...s, machine_id: "other" }, 2)).toBe(false);
+  });
+});
+
+describe("QR", () => {
+  it("carries the pairing code, or is the plain link with access off", () => {
+    expect(qrInfo(loadConfig(base), machine)).toMatchObject({ url: "https://cast.example.org/s/k7m2?c=K7M2QX", code: "K7M2QX" });
+    expect(qrInfo(loadConfig({ ...base, ACCESS_MODE: "off" }), machine)).toMatchObject({ url: "https://cast.example.org/s/k7m2", code: null });
   });
 });

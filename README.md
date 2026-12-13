@@ -14,7 +14,7 @@ installs such as an LED-wall PC share all the time.
   screen can take, no transcoding.
 - **App** (`apps/server`, `apps/web`): zero-touch viewer page (`/s/<code>`), takeover (a laptop shows up on the
   wall PC's link while it shares), admin for setup and monitoring (machines, modes, links/QR, versions, health,
-  viewers with quality and latency), static or rolling QR codes, entrance-display page. Node + Hono, React +
+  viewers with quality and latency), per-session pairing codes (or open links), entrance-display page. Node + Hono, React +
   shadcn/ui, Postgres. One central server for all rooms.
 
 ```

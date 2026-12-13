@@ -22,46 +22,6 @@ export function safeEqual(a: string, b: string): boolean {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Rolling QR: t = "<window>.<mac>", mac = base64url(HMAC-SHA256(qr_secret, "<slug>.<epoch>.<window>"))[0..16]
-// ---------------------------------------------------------------------------------------------------------------
-
-export function qrWindow(nowMs: number, windowSeconds: number): number {
-  return Math.floor(nowMs / 1000 / windowSeconds);
-}
-
-export function qrMac(secret: Buffer, slug: string, epoch: number, window: number): string {
-  return createHmac("sha256", secret).update(`${slug}.${epoch}.${window}`).digest().subarray(0, 16).toString("base64url");
-}
-
-export function qrToken(secret: Buffer, slug: string, epoch: number, nowMs: number, windowSeconds: number): string {
-  const w = qrWindow(nowMs, windowSeconds);
-  return `${w}.${qrMac(secret, slug, epoch, w)}`;
-}
-
-/** Accepts the current and the previous window only. */
-export function verifyQrToken(
-  token: string,
-  secret: Buffer,
-  slug: string,
-  epoch: number,
-  nowMs: number,
-  windowSeconds: number,
-): boolean {
-  const m = /^(\d{1,12})\.([A-Za-z0-9_-]{22})$/.exec(token);
-  if (!m) return false;
-  const w = Number(m[1]);
-  const current = qrWindow(nowMs, windowSeconds);
-  if (w !== current && w !== current - 1) return false;
-  return safeEqual(m[2]!, qrMac(secret, slug, epoch, w));
-}
-
-/** Seconds until the QR shown now stops being accepted for new scans. */
-export function qrSecondsLeft(nowMs: number, windowSeconds: number): number {
-  const w = qrWindow(nowMs, windowSeconds);
-  return Math.max(1, Math.round(((w + 1) * windowSeconds * 1000 - nowMs) / 1000));
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // Signed JWTs (HS256): admin session, viewer session, OIDC state
 // ---------------------------------------------------------------------------------------------------------------
 

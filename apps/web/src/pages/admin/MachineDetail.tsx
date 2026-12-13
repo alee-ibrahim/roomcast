@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CopyIcon, ExternalLinkIcon, MonitorSmartphoneIcon, PrinterIcon, ShieldOffIcon, Trash2Icon, XIcon } from "lucide-react";
+import { CopyIcon, ExternalLinkIcon, MonitorSmartphoneIcon, PrinterIcon, RefreshCwIcon, ShieldOffIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
@@ -133,10 +133,24 @@ export function MachineDetailPage() {
   const st = machineState(m);
   // Takeover targets: other machines that do not themselves take over another channel.
   const targets = (all.data ?? []).filter((x) => x.id !== m.id && !x.publishInto && !x.revokedAt);
+  const disconnectAll = (newCode: boolean) =>
+    setConfirm({
+      title: newCode ? "Disconnect all viewers and change the code?" : "Disconnect all viewers?",
+      description: m.qr.code
+        ? `Every phone stops now and needs ${newCode ? "the new" : "the"} code to watch again.`
+        : "Every phone stops now (they reconnect by opening the link again).",
+      action: newCode ? "Disconnect all + new code" : "Disconnect all",
+      destructive: true,
+      onConfirm: () =>
+        void api<{ removed: number }>(`/api/admin/machines/${m.id}/disconnect-viewers`, { method: "POST", json: { newCode } }).then((r) => {
+          toast.success(`${r.removed} disconnected`);
+          refresh();
+        }),
+    });
   const removeViewer = (v: Viewer) =>
     setConfirm({
       title: "Disconnect this viewer?",
-      description: m.qr.rotating ? "Their stream stops now; they must scan the QR code again." : "Their stream stops now.",
+      description: m.qr.code ? "Their stream stops now; they need the code to watch again." : "Their stream stops now.",
       action: "Disconnect",
       destructive: true,
       onConfirm: () =>
@@ -157,25 +171,16 @@ export function MachineDetailPage() {
         description={`/s/${m.code} · ${watchingText(m)}`}
         actions={
           <>
-            <Button variant="outline" nativeButton={false} render={<a href={`/s/${m.code}?diag=1`} target="_blank" rel="noreferrer" />}>
+            <Button
+              variant="outline"
+              nativeButton={false}
+              render={<a href={`${m.qr.url}${m.qr.code ? "&" : "?"}diag=1`} target="_blank" rel="noreferrer" />}
+            >
               <ExternalLinkIcon /> Open viewer
             </Button>
-            {m.qr.rotating && (
-              <Button
-                variant="destructive"
-                onClick={() =>
-                  setConfirm({
-                    title: "Revoke every viewer of this channel?",
-                    description: "All phones stop now and must scan the QR code again. Only needed if a link leaked.",
-                    action: "Revoke all",
-                    destructive: true,
-                    onConfirm: () => void api(`/api/admin/machines/${m.id}/revoke-viewers`, { method: "POST" }).then(refresh),
-                  })
-                }
-              >
-                <ShieldOffIcon /> Revoke all viewers
-              </Button>
-            )}
+            <Button variant="destructive" onClick={() => disconnectAll(false)}>
+              <ShieldOffIcon /> Disconnect all viewers
+            </Button>
           </>
         }
       />
@@ -256,7 +261,11 @@ export function MachineDetailPage() {
             <CardHeader>
               <CardTitle>Link and QR code</CardTitle>
               <CardDescription>
-                {m.qr.rotating ? "Rolling QR: changes every 30 s; a scan keeps working while the channel is in use." : "Permanent: print it or show it on a screen."}
+                {!m.qr.code
+                  ? "Permanent: print it or show it on a screen."
+                  : m.mode === "auto"
+                    ? "Scan the QR or enter the code at the link. New code every day; viewers who are in keep watching."
+                    : "Scan the QR or enter the code at the link. New code each time sharing starts."}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -264,6 +273,30 @@ export function MachineDetailPage() {
                 <QrCode value={m.qr.url} label={`QR code for ${m.name}`} />
               </div>
               <p className="truncate text-center font-mono text-xs text-muted-foreground">{m.qr.link}</p>
+              {m.qr.code && (
+                <>
+                  <p className="text-center text-sm text-muted-foreground">
+                    Code <span className="font-mono text-xl font-semibold tracking-[0.2em] text-foreground">{m.qr.code}</span>
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        void api(`/api/admin/machines/${m.id}/new-code`, { method: "POST" }).then(() => {
+                          toast.success("New code");
+                          refresh();
+                        })
+                      }
+                    >
+                      <RefreshCwIcon /> New code
+                    </Button>
+                    <Button variant="outline" size="sm" className="text-destructive" onClick={() => disconnectAll(true)}>
+                      <ShieldOffIcon /> Disconnect + new code
+                    </Button>
+                  </div>
+                </>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="outline" size="sm" onClick={() => copy(m.qr.link, "Link")}>
                   <CopyIcon /> Copy link
@@ -281,7 +314,7 @@ export function MachineDetailPage() {
                   <MonitorSmartphoneIcon /> Display link
                 </Button>
               </div>
-              {!m.qr.rotating && (
+              {!m.qr.code && (
                 <Button variant="ghost" size="sm" onClick={() => window.print()}>
                   <PrinterIcon /> Print the QR code
                 </Button>

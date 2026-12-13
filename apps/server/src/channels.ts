@@ -1,8 +1,8 @@
-import { randomBytes, randomInt } from "node:crypto";
+import { randomInt } from "node:crypto";
 import type { Config } from "./config.ts";
 import type { Db, MachineRow, ViewerSessionRow } from "./db.ts";
+import type { LiveState } from "./live.ts";
 import type { Relay } from "./livekit.ts";
-import { qrSecondsLeft, qrToken } from "./tokens.ts";
 
 export const CODE_RE = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 // No 0/o, 1/l/i: easy to read off a screen and to type.
@@ -24,7 +24,21 @@ export async function freeCode(db: Db): Promise<string> {
   return randomCode(8);
 }
 
-export const newQrSecret = () => randomBytes(32);
+// Pairing codes: 6 characters, upper case, no 0/O, 1/I/L (read off a screen, typed on a phone).
+const PAIRING_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+export const PAIRING_RE = /^[2-9A-HJKMNP-Z]{6}$/;
+
+export function newPairingCode(): string {
+  let s = "";
+  for (let i = 0; i < 6; i++) s += PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)];
+  return s;
+}
+
+/** What a viewer typed (any case, spaces or dashes) -> the code, or null if it cannot be one. */
+export function normalizePairingCode(input: string): string | null {
+  const c = input.replace(/[\s-]/g, "").toUpperCase();
+  return PAIRING_RE.test(c) ? c : null;
+}
 
 export async function machineByCode(db: Db, code: string): Promise<MachineRow | undefined> {
   return (await db.query<MachineRow>("select * from machines where code = $1 and revoked_at is null", [code])).rows[0];
@@ -34,28 +48,81 @@ export async function machineById(db: Db, id: string): Promise<MachineRow | unde
   return (await db.query<MachineRow>("select * from machines where id = $1", [id])).rows[0];
 }
 
-/** Local mode: the permanent link straight to the viewer. Cloud mode: the rolling join link. */
-export function qrUrl(cfg: Config, m: Pick<MachineRow, "code" | "qr_secret" | "epoch">, nowMs = Date.now()) {
+/**
+ * What the QR encodes and the code shown next to it. Pairing mode: /s/<channel>?c=<code> (a scan pairs at once;
+ * the code can also be typed on /s/<channel>). Access off: the plain link.
+ * `rotating` / `expiresIn` stay for tray apps up to 0.1.2, which require them.
+ */
+export function qrInfo(cfg: Config, m: Pick<MachineRow, "code" | "pairing_code">) {
   const link = `${cfg.PUBLIC_URL}/s/${m.code}`;
-  if (!cfg.qrRotation) return { url: link, link, rotating: false, expiresIn: null };
-  const t = qrToken(m.qr_secret, m.code, m.epoch, nowMs, cfg.QR_WINDOW_SECONDS);
-  return { url: `${cfg.PUBLIC_URL}/j/${m.code}?t=${t}`, link, rotating: true, expiresIn: qrSecondsLeft(nowMs, cfg.QR_WINDOW_SECONDS) };
+  const code = cfg.pairing ? m.pairing_code : null;
+  return { url: code ? `${link}?c=${code}` : link, link, code, rotating: false, expiresIn: null };
+}
+
+/** A viewer session is valid until it is disconnected: revoked, or the channel moved to a new epoch. No time limit. */
+export function sessionValid(m: MachineRow, s: ViewerSessionRow | undefined, epoch: number): s is ViewerSessionRow {
+  return Boolean(s && s.machine_id === m.id && !s.revoked_at && s.epoch === m.epoch && epoch === m.epoch);
+}
+
+/** New pairing code; viewers who are in keep watching (scheduled rotation, "New code"). */
+export async function rotatePairingCode(db: Db, id: string): Promise<MachineRow | undefined> {
+  return (
+    await db.query<MachineRow>("update machines set pairing_code = $2, pairing_rotated_at = now() where id = $1 returning *", [
+      id,
+      newPairingCode(),
+    ])
+  ).rows[0];
+}
+
+/** Gives machines without a pairing code one (new machines, and all machines after the upgrade). */
+export async function ensurePairingCodes(db: Db): Promise<void> {
+  const ids = (await db.query<{ id: string }>("select id from machines where pairing_code is null")).rows;
+  for (const { id } of ids) await rotatePairingCode(db, id);
 }
 
 /**
- * Rolling-QR mode only: a session has no fixed lifetime. It stays valid while the channel is in use and ends when
- * the channel has shown nothing live for CHANNEL_IDLE_EXPIRY_HOURS (or an admin revoked it / all viewers).
+ * "Disconnect all viewers" (optionally with a new code), and a presenter's new share session: a new epoch ends every
+ * viewer session of the channel, and everyone watching is removed from the relay now. They need the code again.
  */
-export function sessionValid(
-  cfg: Config,
-  m: MachineRow,
-  s: ViewerSessionRow | undefined,
-  epoch: number,
-  now = Date.now(),
-): s is ViewerSessionRow {
-  if (!s || s.machine_id !== m.id || s.revoked_at || s.epoch !== m.epoch || epoch !== m.epoch) return false;
-  const lastUse = Math.max(m.last_active_at?.getTime() ?? 0, s.created_at.getTime());
-  return now - lastUse < cfg.CHANNEL_IDLE_EXPIRY_HOURS * 3600_000;
+export async function disconnectViewers(
+  deps: { db: Db; relay: Relay; live: LiveState },
+  id: string,
+  newCode: boolean,
+): Promise<{ machine: MachineRow; removed: number } | undefined> {
+  const { db, relay, live } = deps;
+  const m = (
+    await db.query<MachineRow>(
+      `update machines set epoch = epoch + 1,
+              pairing_code = case when $2::boolean then $3 else pairing_code end,
+              pairing_rotated_at = case when $2::boolean then now() else pairing_rotated_at end
+        where id = $1 returning *`,
+      [id, newCode, newPairingCode()],
+    )
+  ).rows[0];
+  if (!m) return undefined;
+  await db.query("update viewer_sessions set revoked_at = now() where machine_id = $1 and revoked_at is null", [m.id]);
+  await live.refresh();
+  const ch = live.get(m.code);
+  const removed = ch ? await removeViewers(relay, ch.room, m.code).catch(() => 0) : 0;
+  return { machine: m, removed };
+}
+
+/** Always-on machines whose code was last changed before today's rotation time (server local time) get a new one. */
+export async function rotateDueCodes(cfg: Config, db: Db, now = new Date()): Promise<number> {
+  if (!cfg.pairing || cfg.PAIRING_ROTATE_AT === "off") return 0;
+  const [h, min] = cfg.PAIRING_ROTATE_AT.split(":").map(Number) as [number, number];
+  const due = new Date(now);
+  due.setHours(h, min, 0, 0);
+  if (due > now) return 0;
+  const rows = (
+    await db.query<{ id: string }>(
+      `select id from machines where mode = 'auto' and revoked_at is null
+          and (pairing_rotated_at is null or pairing_rotated_at < $1)`,
+      [due],
+    )
+  ).rows;
+  for (const { id } of rows) await rotatePairingCode(db, id);
+  return rows.length;
 }
 
 /** Disconnects a channel's viewers from the relay: all of them, or one viewer id. */

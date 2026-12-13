@@ -3,9 +3,9 @@
  *   DATABASE_URL=... tsx src/seed-demo.ts
  * SEED_DEVICE_TOKEN=rcd_...  registers that token as the auto-mode machine "hall-pc" (latency CI publishes with it).
  * SEED_DISPLAY_KEY=...       sets that display key on "hall-pc".
+ * Pairing codes are fixed (DEMO_PAIRING below) so screenshots and the latency test can pair: hall-pc = 7KPH3D.
  */
 import { randomUUID } from "node:crypto";
-import { newQrSecret } from "./channels.ts";
 import { createDb, migrate } from "./db.ts";
 import { randomToken, sha256 } from "./tokens.ts";
 
@@ -34,6 +34,16 @@ const machines: Demo[] = [
   { code: "w9rd", name: "Training Room laptop", mode: "presenter", status: "Offline", viewers: 0, version: "0.1.0", gpu: 0, encoder: "AMD H.264 Encoder MFT" },
 ];
 
+/** Fixed pairing codes (screenshots and the latency test use hall-pc's). */
+const DEMO_PAIRING: Record<string, string> = {
+  "hall-pc": "7KPH3D",
+  "hall-laptop": "Q4XN8W",
+  k7m2: "K7M2QX",
+  p4tz: "P4TZ9C",
+  "press-pc": "R3SV6M",
+  w9rd: "W9RD2F",
+};
+
 const ids = new Map<string, string>();
 for (const [i, d] of machines.entries()) {
   const existing = (await db.query<{ id: string }>("select id from machines where code = $1", [d.code])).rows[0];
@@ -42,16 +52,16 @@ for (const [i, d] of machines.entries()) {
   if (existing) continue;
   const sharing = d.status === "Sharing";
   await db.query(
-    `insert into machines (id, code, name, mode, token_hash, token_prefix, qr_secret, last_seen_at, last_ip, version,
-                          update_hold, stats, stats_at, last_active_at)
-     values ($1, $2, $3, $4, $5, 'rcd_demo00', $6, now() - ($7 || ' seconds')::interval, $8, $9, $10, $11, now(), now())`,
+    `insert into machines (id, code, name, mode, token_hash, token_prefix, pairing_code, pairing_rotated_at, last_seen_at,
+                          last_ip, version, update_hold, stats, stats_at)
+     values ($1, $2, $3, $4, $5, 'rcd_demo00', $6, now(), now() - ($7 || ' seconds')::interval, $8, $9, $10, $11, now())`,
     [
       id,
       d.code,
       d.name,
       d.mode,
       sha256(randomToken("rcd_")),
-      newQrSecret(),
+      DEMO_PAIRING[d.code] ?? null,
       d.status === "Offline" ? "86400" : String(2 + i),
       `10.20.0.${10 + i}`,
       d.version,

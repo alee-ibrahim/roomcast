@@ -1,42 +1,20 @@
-import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { Signer, qrSecondsLeft, qrToken, verifyQrToken } from "../src/tokens.ts";
+import { PAIRING_RE, newPairingCode, normalizePairingCode } from "../src/channels.ts";
+import { Signer } from "../src/tokens.ts";
 
-const secret = randomBytes(32);
-const W = 30;
-
-describe("rolling QR token", () => {
-  const now = 1_800_000_000_000;
-
-  it("accepts the current window", () => {
-    expect(verifyQrToken(qrToken(secret, "hall", 1, now, W), secret, "hall", 1, now, W)).toBe(true);
-  });
-
-  it("accepts the previous window but not older ones", () => {
-    const t = qrToken(secret, "hall", 1, now, W);
-    expect(verifyQrToken(t, secret, "hall", 1, now + W * 1000, W)).toBe(true);
-    expect(verifyQrToken(t, secret, "hall", 1, now + 2 * W * 1000, W)).toBe(false);
-  });
-
-  it("rejects future windows, other rooms, other epochs and other secrets", () => {
-    const t = qrToken(secret, "hall", 1, now + W * 1000, W);
-    expect(verifyQrToken(t, secret, "hall", 1, now, W)).toBe(false);
-    const ok = qrToken(secret, "hall", 1, now, W);
-    expect(verifyQrToken(ok, secret, "room-a", 1, now, W)).toBe(false);
-    expect(verifyQrToken(ok, secret, "hall", 2, now, W)).toBe(false);
-    expect(verifyQrToken(ok, randomBytes(32), "hall", 1, now, W)).toBe(false);
-  });
-
-  it("rejects malformed tokens", () => {
-    for (const t of ["", "abc", "123.", ".abc", "1.2.3", `${"9".repeat(13)}.${"a".repeat(22)}`]) {
-      expect(verifyQrToken(t, secret, "hall", 1, now, W)).toBe(false);
+describe("pairing codes", () => {
+  it("are 6 characters from the unambiguous alphabet", () => {
+    for (let i = 0; i < 200; i++) {
+      const c = newPairingCode();
+      expect(c).toMatch(PAIRING_RE);
+      expect(c).not.toMatch(/[01ILO]/);
     }
   });
 
-  it("reports seconds left in the window", () => {
-    const start = Math.floor(now / 1000 / W) * W * 1000;
-    expect(qrSecondsLeft(start, W)).toBe(W);
-    expect(qrSecondsLeft(start + 29_500, W)).toBe(1);
+  it("accept lower case, spaces and dashes; reject characters codes never use", () => {
+    expect(normalizePairingCode(" k7m-2qx ")).toBe("K7M2QX");
+    expect(normalizePairingCode("hoi1ab")).toBe(null); // O/I/1 are not in codes
+    expect(normalizePairingCode("abc")).toBe(null);
   });
 });
 

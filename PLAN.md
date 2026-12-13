@@ -75,10 +75,17 @@ pattern for latency tests.
 
 - The phone page auto-plays (muted video, no controls), follows takeovers without a black gap (same LiveKit room:
   subscribe new, swap on first frame; other room: rejoin) and recovers by itself forever.
-- **Local mode**: no access gate (being on the venue network is the gate); permanent QR = `/s/<code>`.
-- **Cloud mode**: rolling QR (time-window HMAC, current + previous 30 s window); a scan stays valid as long as the
-  channel is in use and ends only after `CHANNEL_IDLE_EXPIRY_HOURS` (default 12) without a live picture. Admin
-  "revoke all viewers" for leaked links.
+- **Access (`ACCESS_MODE`, default `pairing`)**: every channel has a 6-character pairing code (no 0/O, 1/I/L), shown
+  under the QR in the tray overlay, on the entrance-display page and in the admin. The QR encodes `/s/<channel>?c=<code>`
+  (a scan pairs at once); people can also open `/s/<channel>` and type the code. A right code gives a signed cookie
+  bound to the channel and its session generation, with no time limit: viewers keep watching until disconnected.
+  - New code: when a presenter starts a new share session (the previous audience is disconnected), on demand ("New
+    code" in the admin), and for always-on machines daily at `PAIRING_ROTATE_AT` (default 04:00; viewers who are in
+    keep watching).
+  - Tray menu and admin: "Disconnect all viewers" and "Disconnect all & new code" (removes everyone from LiveKit and
+    ends their sessions; they need the code again).
+  - `ACCESS_MODE=off`: anyone who can reach the server watches (`/s/<channel>` only, printable permanent QR).
+  - Rolling (time-window) QR codes were dropped in v0.1.3 in favour of this.
 
 ## 5. One central server
 
@@ -105,7 +112,7 @@ spare (or give the spare the primary's IP) and `docker compose up -d`; tray apps
 | Where | central server on the venue LAN | public VPS |
 | Media address (`MEDIA_HOST`) | the server's LAN IP | the VPS public IP |
 | HTTPS | testing: `tls internal` (Caddy local CA); events: real domain → LAN IP with a DNS-01 certificate (domain decided later) | automatic certificates |
-| Access | no gate, permanent QR | rolling QR, valid while the channel is in use |
+| Access | pairing code (default) or off | pairing code |
 
 LAN: guest Wi-Fi and all machines reach the server on TCP 443/80, **UDP 7882**, **TCP 7881**; ~3 Mbps of Wi-Fi
 airtime per viewer on good Wi-Fi (weaker phones get the 720p layer, ~1.2 Mbps, automatically).
@@ -127,7 +134,7 @@ Cloud: public IPv4 with TCP 80/443, UDP 7882, TCP 7881 (+ optional TURN TLS 5349
 - **Tray app**: signed auto-update (minisign 2, key compiled in, secret only in Actions `SENDER_SIGNING_KEY`), from
   GitHub Releases (`roomcast-sender.exe` = installer + update, `.minisig`, `roomcast-sender-update.json`) or a mirror;
   channel stable/beta or hold per machine in the admin; check at start + every 6 h; applied only while the machine
-  is not on screen; rename-swap with health check and rollback. Future: Authenticode.
+  is not on screen; rename-swap with health check and rollback. No Authenticode signing (decided: not needed).
 - **Server**: image tags `X.Y.Z` / `X.Y` / `latest` / `main`; `docker compose pull && up -d` between events; no
   auto-restart during live sessions (Watchtower in notify mode at most).
 
@@ -153,5 +160,4 @@ entrance-display link, health, update policy, viewers with layer/latency, revoke
 1. Domain + DNS provider for local-mode HTTPS (`tls internal` until then).
 2. NovaStar VX Pro: no public read-input command (TCP 15200 protocol covers brightness/presets only); takeover makes
    it unnecessary for the laptop/PC case.
-3. Authenticode certificate.
-4. Later: audio, several shares per channel, Q&A.
+3. Later: audio, several shares per channel, Q&A.

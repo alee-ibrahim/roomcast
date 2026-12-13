@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
+import { ensurePairingCodes, rotateDueCodes } from "./channels.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, migrate } from "./db.ts";
 import { LiveState } from "./live.ts";
@@ -21,8 +22,16 @@ const relay = cfg.DEMO_MEDIA
       ).rows,
     )
   : new LiveKit(cfg);
+await ensurePairingCodes(db);
 const live = new LiveState(db, relay);
 live.start();
+// Always-on machines: a new pairing code once a day (PAIRING_ROTATE_AT); viewers who are in keep watching.
+const rotate = () =>
+  void rotateDueCodes(cfg, db)
+    .then((n) => n && console.log(`pairing codes rotated: ${n}`))
+    .catch((err: unknown) => console.error("pairing code rotation failed", err));
+rotate();
+setInterval(rotate, 60_000).unref();
 if (cfg.DEMO_MEDIA) {
   // Demo data has no real tray apps or phones: keep the seeded ones looking connected.
   const touch = () =>
@@ -38,7 +47,7 @@ const app = createApp({ cfg, db, relay, live, signer: new Signer(cfg.SESSION_SEC
 
 const server = serve({ fetch: app.fetch, port: cfg.PORT, hostname: "0.0.0.0" }, (info) => {
   console.log(
-    `roomcast listening on :${info.port} (mode ${cfg.ROOMCAST_MODE}, rolling QR ${cfg.qrRotation ? "on" : "off"}${cfg.DEMO_MEDIA ? ", DEMO relay" : ""})`,
+    `roomcast listening on :${info.port} (mode ${cfg.ROOMCAST_MODE}, access ${cfg.ACCESS_MODE}${cfg.DEMO_MEDIA ? ", DEMO relay" : ""})`,
   );
   if (!cfg.localLogin && !cfg.oidc) console.warn("No admin login configured: set ADMIN_EMAIL/ADMIN_PASSWORD or OIDC_*");
 });

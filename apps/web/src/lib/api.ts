@@ -114,7 +114,8 @@ export interface Viewer {
 }
 
 export interface MachineDetail extends Machine {
-  qr: { url: string; link: string; rotating: boolean; expiresIn: number | null };
+  /** url = what the QR encodes (with ?c=<code> in pairing mode); code = the pairing code, null with access off */
+  qr: { url: string; link: string; code: string | null };
   takers: { id: string; name: string; code: string; live: boolean }[];
   viewerList: Viewer[];
   viewerStats: {
@@ -132,7 +133,7 @@ export interface MachineDetail extends Machine {
 export interface Overview {
   relayOk: boolean;
   mode: "local" | "cloud";
-  qrRotation: boolean;
+  accessMode: "off" | "pairing";
   enrollment: boolean;
   machines: number;
   machinesOnline: number;
@@ -145,7 +146,7 @@ export interface AuthConfig {
   oidc: boolean;
   oidcLabel: string;
   mode: "local" | "cloud";
-  qrRotation: boolean;
+  accessMode: "off" | "pairing";
 }
 
 export interface Me {
