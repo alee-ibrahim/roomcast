@@ -23,7 +23,7 @@ async function login(page: Page) {
   await page.getByLabel("Email").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL("**/admin");
+  await page.waitForURL("**/admin", { timeout: 20_000 });
 }
 
 for (const w of WIDTHS) {
@@ -31,11 +31,11 @@ for (const w of WIDTHS) {
     await page.setViewportSize({ width: w, height: height(w) });
 
     await page.goto("/admin/login");
-    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    await page.getByRole("button", { name: "Sign in" }).waitFor({ timeout: 20_000 });
     await shot(page, "01-login", w);
 
     await login(page);
-    await page.getByRole("heading", { name: "Sharing now" }).waitFor();
+    await page.getByRole("heading", { name: "Sharing now" }).waitFor({ timeout: 20_000 });
     await page.waitForTimeout(1500);
     await shot(page, "02-overview", w);
 
@@ -47,30 +47,30 @@ for (const w of WIDTHS) {
     }
 
     await page.goto("/admin/machines");
-    await page.getByText("Main Hall media PC").first().waitFor();
+    await page.getByText("Main Hall media PC").first().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
     await shot(page, "04-machines", w);
     await page.getByRole("button", { name: "Add machine" }).first().click();
-    await page.getByRole("dialog").waitFor();
+    await page.getByRole("dialog").waitFor({ timeout: 20_000 });
     await page.getByLabel("Name").fill("Library laptop");
     await page.screenshot({ path: `${OUT}/05-machines-add-dialog-${w}.png` });
     await page.getByRole("button", { name: "Add machine" }).last().click();
-    await page.getByText("Machine added").waitFor();
+    await page.getByText("Machine added").waitFor({ timeout: 20_000 });
     await page.screenshot({ path: `${OUT}/06-machines-added-token-${w}.png` });
     await page.getByRole("button", { name: "Done" }).click();
 
     await page.getByRole("link", { name: "Main Hall media PC" }).first().click();
-    await page.getByText("Takeover").first().waitFor();
+    await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
     await shot(page, "07-machine-detail-pc", w);
     await page.getByRole("button", { name: "Display link" }).click();
-    await page.getByText("Entrance display link").waitFor();
+    await page.getByText("Entrance display link").waitFor({ timeout: 20_000 });
     await page.screenshot({ path: `${OUT}/08-machine-display-link-${w}.png` });
     await page.getByRole("button", { name: "Done" }).click();
 
     await page.goto("/admin/machines");
     await page.getByRole("link", { name: "Main Hall laptop" }).first().click();
-    await page.getByText("Takeover").first().waitFor();
+    await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
     await shot(page, "09-machine-detail-laptop-takeover", w);
 
@@ -84,7 +84,7 @@ for (const w of WIDTHS) {
     await p.goto("/");
     await shot(p, "11-home", w);
     await p.goto("/s/k7m2?e=expired");
-    await p.getByText("This QR code has expired").waitFor();
+    await p.getByText("This QR code has expired").waitFor({ timeout: 20_000 });
     await shot(p, "12-viewer-expired", w);
     await p.goto("/s/w9rd");
     await p.waitForTimeout(1500);
@@ -93,7 +93,7 @@ for (const w of WIDTHS) {
     await p.waitForTimeout(1500);
     await shot(p, "14-viewer-connecting-diagnostics", w);
     await p.goto(`/display/hall-pc#${DISPLAY_KEY}`);
-    await p.getByText("Watch on your phone").waitFor();
+    await p.getByText("Watch on your phone").waitFor({ timeout: 20_000 });
     await shot(p, "15-entrance-display", w);
     await ctx.close();
   });

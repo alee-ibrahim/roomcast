@@ -116,7 +116,7 @@ if (Number(viewerCount.n) === 0) {
 }
 
 if (process.env.SEED_DEVICE_TOKEN) {
-  await db.query("update machines set token_hash = $2, token_prefix = $3, stats = null where code = 'hall-pc'", [
+  await db.query("update machines set token_hash = $2, token_prefix = $3, stats = null where id = $1", [
     ids.get("hall-pc"),
     sha256(process.env.SEED_DEVICE_TOKEN),
     process.env.SEED_DEVICE_TOKEN.slice(0, 10),

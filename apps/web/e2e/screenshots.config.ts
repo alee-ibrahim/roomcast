@@ -4,11 +4,13 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: ".",
   testMatch: "screenshots.spec.ts",
-  timeout: 300_000,
-  workers: 2,
+  timeout: 180_000,
+  workers: 4,
   reporter: [["list"]],
   use: {
     baseURL: process.env.BASE_URL ?? "http://localhost:8080",
     colorScheme: "light",
+    actionTimeout: 20_000,
+    navigationTimeout: 30_000,
   },
 });
