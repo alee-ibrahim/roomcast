@@ -23,6 +23,8 @@ pub struct Encoder {
     output_size: u32,
     sequence_header: Vec<u8>,
     frame_duration: i64,
+    /// Next input frame must be encoded as an IDR (viewer PLI/FIR, layer switch, periodic safety net).
+    want_idr: bool,
     pub name: String,
 }
 
@@ -163,6 +165,8 @@ impl Encoder {
             let out = video_type(&MFVideoFormat_H264, width, height, fps)?;
             out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base.0 as u32)?;
+            // Keyframe at least every 2 s (some vendor MFTs ignore CODECAPI_AVEncMPVGOPSize).
+            let _ = out.SetUINT32(&MF_MT_MAX_KEYFRAME_SPACING, fps * 2);
             if transform.SetOutputType(output_id, &out, 0).is_err() {
                 out.DeleteItem(&MF_MT_MPEG2_PROFILE)?;
                 transform.SetOutputType(output_id, &out, 0).context("encoder refused the H.264 output type")?;
@@ -204,24 +208,32 @@ impl Encoder {
                 output_size: info.cbSize.max(1 << 20),
                 sequence_header,
                 frame_duration: 10_000_000 / i64::from(fps.max(1)),
+                want_idr: true,
                 name,
             })
         }
     }
 
-    pub fn force_keyframe(&self) {
+    /// Asks for an IDR on the next input frame. Two ways, because vendors differ: the per-sample picture type
+    /// (honoured by the NVIDIA, Intel and AMD MFTs) and the older CODECAPI_AVEncVideoForceKeyFrame.
+    pub fn force_keyframe(&mut self) {
+        self.want_idr = true;
         if let Some(c) = &self.codec {
             set_codec(c, &CODECAPI_AVEncVideoForceKeyFrame, VARIANT::from(1u32));
         }
     }
 
-    fn input_sample(&self, texture: &ID3D11Texture2D, time: i64) -> Result<IMFSample> {
+    fn input_sample(&mut self, texture: &ID3D11Texture2D, time: i64) -> Result<IMFSample> {
+        let idr = std::mem::take(&mut self.want_idr);
         unsafe {
             let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)?;
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(time)?;
             sample.SetSampleDuration(self.frame_duration)?;
+            if idr {
+                let _ = sample.SetUINT32(&MFSampleExtension_VideoEncodePictureType, eAVEncH264PictureType_IDR.0 as u32);
+            }
             Ok(sample)
         }
     }
