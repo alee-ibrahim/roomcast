@@ -15,7 +15,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { UpdatePolicySelect } from "@/components/update-policy";
+import { UpdatePolicySelect, UpdateWhenSelects } from "@/components/update-policy";
 import { api, type Machine, type MachineDetail, type Viewer } from "@/lib/api";
 import { deviceKind, kbps, layerLabel, ms, pct, timeAgo } from "@/lib/format";
 import { copy, isOnline, machineState, watchingText } from "./Machines";
@@ -306,6 +306,7 @@ export function MachineDetailPage() {
                 <span className="text-muted-foreground">Updates</span>
                 <UpdatePolicySelect device={m} className="w-44" />
               </div>
+              {m.mode === "auto" && <UpdateWhenSelects device={m} />}
             </CardContent>
           </Card>
 

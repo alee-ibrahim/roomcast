@@ -6,6 +6,7 @@ import { type AppEnv, type Deps, audit } from "../context.ts";
 import type { MachineRow, ViewerStatsRow } from "../db.ts";
 import { lkRoom, sourceIdentity } from "../livekit.ts";
 import { randomToken, sha256 } from "../tokens.ts";
+import { WINDOW_RE, updateWhen } from "../updates.ts";
 import { requireAdmin } from "./auth.ts";
 
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
@@ -45,6 +46,8 @@ export function adminRoutes(deps: Deps) {
   const app = new Hono<AppEnv>();
   app.use("*", requireAdmin(deps));
 
+  const updateDefaults = { idleMinutes: cfg.UPDATE_IDLE_MINUTES, window: cfg.UPDATE_WINDOW };
+
   const machineJson = (m: MachineRow & { publish_into_code?: string | null; publish_into_name?: string | null }) => {
     const ch = live.get(m.code);
     return {
@@ -66,6 +69,11 @@ export function adminRoutes(deps: Deps) {
       updateChannel: m.update_channel,
       updateHold: m.update_hold,
       updatePin: m.update_pin,
+      // null = server default; effective = what the sender gets (null fields: that rule is off)
+      updateIdleMinutes: m.update_idle_minutes,
+      updateWindow: m.update_window,
+      updateWhen: updateWhen(updateDefaults, m),
+      updateDefaults,
       stats: m.stats,
       statsAt: m.stats_at,
       link: `${cfg.PUBLIC_URL}/s/${m.code}`,
@@ -169,6 +177,9 @@ export function adminRoutes(deps: Deps) {
     updateChannel: z.enum(["stable", "beta"]).optional(),
     updateHold: z.boolean().optional(),
     updatePin: z.string().regex(SEMVER).nullable().optional(),
+    // null = back to the server default; 0 / "off" = that rule off
+    updateIdleMinutes: z.number().int().min(0).max(1440).nullable().optional(),
+    updateWindow: z.union([z.literal("off"), z.string().regex(WINDOW_RE)]).nullable().optional(),
   });
 
   app.patch("/machines/:id", async (c) => {
@@ -190,7 +201,9 @@ export function adminRoutes(deps: Deps) {
                   publish_into = case when $5::boolean then $6::uuid else publish_into end,
                   overlay_enabled = coalesce($7, overlay_enabled), update_channel = coalesce($8, update_channel),
                   update_hold = coalesce($9, update_hold),
-                  update_pin = case when $10::boolean then $11 else update_pin end
+                  update_pin = case when $10::boolean then $11 else update_pin end,
+                  update_idle_minutes = case when $12::boolean then $13::integer else update_idle_minutes end,
+                  update_window = case when $14::boolean then $15 else update_window end
             where id = $1 returning *`,
           [
             id,
@@ -204,6 +217,10 @@ export function adminRoutes(deps: Deps) {
             b.updateHold ?? null,
             b.updatePin !== undefined,
             b.updatePin ?? null,
+            b.updateIdleMinutes !== undefined,
+            b.updateIdleMinutes ?? null,
+            b.updateWindow !== undefined,
+            b.updateWindow ?? null,
           ],
         )
       ).rows[0];

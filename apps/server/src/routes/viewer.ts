@@ -9,6 +9,7 @@ import type { MachineRow, ViewerSessionRow } from "../db.ts";
 import type { ChannelLive } from "../live.ts";
 import { lkRoom, sourceIdentity, viewerIdentity } from "../livekit.ts";
 import { randomToken, safeEqual, sha256, verifyQrToken } from "../tokens.ts";
+import { updateWhen } from "../updates.ts";
 
 const viewerCookie = (code: string) => `rc_v_${code.replace(/-/g, "_")}`;
 const COOKIE_MAX_AGE = 400 * 24 * 3600; // browsers cap cookies at 400 days; the server decides validity
@@ -263,7 +264,12 @@ export function viewerRoutes(deps: Deps) {
       viewers: live.watching(m.code),
       qr: qrUrl(cfg, target ? { ...m, code: target.code } : m),
       now: Date.now(),
-      update: { channel: m.update_channel, hold: m.update_hold, pin: m.update_pin },
+      update: {
+        channel: m.update_channel,
+        hold: m.update_hold,
+        pin: m.update_pin,
+        ...updateWhen({ idleMinutes: cfg.UPDATE_IDLE_MINUTES, window: cfg.UPDATE_WINDOW }, m),
+      },
     });
   });
 

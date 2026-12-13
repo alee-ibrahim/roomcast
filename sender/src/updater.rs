@@ -4,7 +4,9 @@
 //! - The exe is verified with minisign (key compiled in, see update-pubkey.txt) and the signature's trusted
 //!   comment must be exactly "roomcast-sender <version>", so an old signed build cannot be passed off as new.
 //! - Policy (channel, hold, pin) comes from the server; versions that failed to start are never retried.
-//! - Applying (swap + restart + rollback) is done by the caller only when the sender is not the live source.
+//! - Applying (swap + restart + rollback) is done by the caller when the sender is not live; an always-on machine
+//!   (always live) also applies after `idle_minutes` without viewers or inside the nightly `window`, see
+//!   [`may_apply_while_live`].
 
 use crate::api::{UpdatePolicy, VERSION};
 use crate::config;
@@ -186,6 +188,30 @@ pub fn apply(staged: &Staged) -> Result<bool> {
     Ok(false)
 }
 
+/// Minutes since local midnight for "HH:MM" (24:00 allowed as an end).
+fn minute_of_day(hhmm: &str) -> Option<u32> {
+    let (h, m) = hhmm.split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (m < 60 && (h < 24 || (h == 24 && m == 0))).then_some(h * 60 + m)
+}
+
+/// Is `now` (minutes since local midnight) inside "HH:MM-HH:MM"? Windows may cross midnight.
+pub fn in_window(window: &str, now: u32) -> bool {
+    let Some((a, b)) = window.split_once('-') else { return false };
+    let (Some(start), Some(end)) = (minute_of_day(a), minute_of_day(b)) else { return false };
+    if start <= end { (start..end).contains(&now) } else { now >= start || now < end }
+}
+
+/// An always-on machine is always live, so "only when not live" would mean never: it may apply a staged update
+/// once nobody has watched for `idle_minutes`, or inside the nightly window, whichever comes first.
+pub fn may_apply_while_live(policy: &UpdatePolicy, unwatched_for: Option<Duration>, local_minute: u32) -> bool {
+    let idle = match (policy.idle_minutes, unwatched_for) {
+        (Some(n), Some(d)) if n > 0 => d >= Duration::from_secs(u64::from(n) * 60),
+        _ => false,
+    };
+    idle || policy.window.as_deref().is_some_and(|w| in_window(w, local_minute))
+}
+
 fn rollback(exe: &Path, old: &Path, version: &str) {
     tracing::error!("rolling back the update to {version}");
     let _ = std::fs::remove_file(exe);
@@ -207,15 +233,37 @@ mod tests {
     #[test]
     fn pinned_policy_uses_the_tagged_release() {
         let agent = crate::api::agent();
-        let p = UpdatePolicy { channel: "stable".into(), hold: true, pin: Some("1.2.3".into()) };
+        let p = UpdatePolicy { channel: "stable".into(), hold: true, pin: Some("1.2.3".into()), ..Default::default() };
         let url = manifest_url(&agent, &p, None).unwrap().unwrap();
         assert!(url.ends_with("/releases/download/v1.2.3/roomcast-sender-update.json"));
-        let held = UpdatePolicy { channel: "stable".into(), hold: true, pin: None };
+        let held = UpdatePolicy { channel: "stable".into(), hold: true, pin: None, ..Default::default() };
         assert!(manifest_url(&agent, &held, None).unwrap().is_none());
-        let mirror = UpdatePolicy { channel: "beta".into(), hold: false, pin: None };
+        let mirror = UpdatePolicy { channel: "beta".into(), hold: false, pin: None, ..Default::default() };
         assert_eq!(
             manifest_url(&agent, &mirror, Some("https://m.example.org/rc/")).unwrap().unwrap(),
             "https://m.example.org/rc/beta/roomcast-sender-update.json"
         );
+    }
+
+    #[test]
+    fn update_window_and_idle_rules() {
+        assert!(in_window("03:00-05:00", 3 * 60));
+        assert!(in_window("03:00-05:00", 4 * 60 + 59));
+        assert!(!in_window("03:00-05:00", 5 * 60));
+        assert!(!in_window("03:00-05:00", 2 * 60 + 59));
+        assert!(
+            in_window("22:00-02:00", 23 * 60) && in_window("22:00-02:00", 60) && !in_window("22:00-02:00", 12 * 60)
+        );
+        assert!(in_window("22:00-24:00", 23 * 60 + 59));
+        assert!(!in_window("garbage", 0) && !in_window("25:00-26:00", 0));
+
+        let p = UpdatePolicy { idle_minutes: Some(10), window: Some("03:00-05:00".into()), ..Default::default() };
+        let noon = 12 * 60;
+        assert!(!may_apply_while_live(&p, None, noon), "viewers watching, outside the window");
+        assert!(!may_apply_while_live(&p, Some(Duration::from_secs(9 * 60)), noon));
+        assert!(may_apply_while_live(&p, Some(Duration::from_secs(10 * 60)), noon));
+        assert!(may_apply_while_live(&p, None, 4 * 60), "inside the window even with viewers");
+        let off = UpdatePolicy::default();
+        assert!(!may_apply_while_live(&off, Some(Duration::from_secs(86_400)), 4 * 60));
     }
 }

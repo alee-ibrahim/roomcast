@@ -46,8 +46,11 @@ the admin (machine page → Health).
 
 Checked at start and every 6 hours from GitHub Releases (or `update_url`). Each release exe is signed with minisign;
 the public key is built in and the signature must name the exact version. The admin sets the channel (stable / beta)
-or holds a machine at its version. An update is applied only while the machine is not on screen; if the new version
-does not report healthy within 90 s the old one is restored and the new one is never tried again on that machine.
+or holds a machine at its version. A presenter machine applies an update only while it is not on screen. An always-on
+machine is always on screen, so it applies once nobody has watched it for 10 minutes or inside the nightly window
+03:00–05:00 (its local time), whichever comes first; server defaults `UPDATE_IDLE_MINUTES` / `UPDATE_WINDOW`, and the
+admin can change both per machine (machine page → Health). If the new version does not report healthy within 90 s the
+old one is restored and the new one is never tried again on that machine.
 
 ## Releasing (maintainers)
 

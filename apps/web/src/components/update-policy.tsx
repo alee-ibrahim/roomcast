@@ -41,3 +41,72 @@ export function UpdatePolicySelect({ device, className }: { device: Machine; cla
     </NativeSelect>
   );
 }
+
+const IDLE_CHOICES = [5, 10, 30, 60];
+const WINDOW_CHOICES = ["00:00-02:00", "01:00-03:00", "02:00-04:00", "03:00-05:00", "04:00-06:00", "22:00-24:00"];
+const windowText = (w: string | null) => (w ? w.replace("-", "–") : "off");
+const idleText = (n: number | null) => (n ? `${n} min` : "off");
+
+/**
+ * When an always-on machine applies a staged update: after N minutes without viewers, or inside a nightly window
+ * (its local time), whichever comes first. "Default" follows the server's UPDATE_IDLE_MINUTES / UPDATE_WINDOW.
+ */
+export function UpdateWhenSelects({ device }: { device: Machine }) {
+  const qc = useQueryClient();
+  const m = useMutation({
+    mutationFn: (json: { updateIdleMinutes?: number | null; updateWindow?: string | null }) =>
+      api<Machine>(`/api/admin/machines/${device.id}`, { method: "PATCH", json }),
+    onSuccess: () => {
+      toast.success("Update timing saved");
+      void qc.invalidateQueries({ queryKey: ["machines"] });
+      void qc.invalidateQueries({ queryKey: ["machine", device.id] });
+    },
+    onError: () => toast.error("Could not save the update timing"),
+  });
+  const d = device.updateDefaults;
+  const idle = device.updateIdleMinutes;
+  const win = device.updateWindow;
+  const disabled = m.isPending || Boolean(device.revokedAt);
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3 py-1.5 text-sm">
+        <span className="text-muted-foreground">Update when unwatched</span>
+        <NativeSelect
+          aria-label={`Update ${device.name} after minutes without viewers`}
+          value={idle === null ? "default" : String(idle)}
+          disabled={disabled}
+          onChange={(e) => m.mutate({ updateIdleMinutes: e.target.value === "default" ? null : Number(e.target.value) })}
+          className="w-44"
+          size="sm"
+        >
+          <NativeSelectOption value="default">Default ({idleText(d.idleMinutes || null)})</NativeSelectOption>
+          {[...new Set([...IDLE_CHOICES, ...(idle ? [idle] : [])])].map((n) => (
+            <NativeSelectOption key={n} value={String(n)}>
+              After {n} min
+            </NativeSelectOption>
+          ))}
+          <NativeSelectOption value="0">Never</NativeSelectOption>
+        </NativeSelect>
+      </div>
+      <div className="flex items-center justify-between gap-3 py-1.5 text-sm">
+        <span className="text-muted-foreground">Nightly update window</span>
+        <NativeSelect
+          aria-label={`Nightly update window for ${device.name}`}
+          value={win ?? "default"}
+          disabled={disabled}
+          onChange={(e) => m.mutate({ updateWindow: e.target.value === "default" ? null : e.target.value })}
+          className="w-44"
+          size="sm"
+        >
+          <NativeSelectOption value="default">Default ({windowText(d.window === "off" ? null : d.window)})</NativeSelectOption>
+          {[...new Set([...WINDOW_CHOICES, ...(win && win !== "off" ? [win] : [])])].map((w) => (
+            <NativeSelectOption key={w} value={w}>
+              {windowText(w)}
+            </NativeSelectOption>
+          ))}
+          <NativeSelectOption value="off">Off</NativeSelectOption>
+        </NativeSelect>
+      </div>
+    </>
+  );
+}

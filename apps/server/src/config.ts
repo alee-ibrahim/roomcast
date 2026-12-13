@@ -39,6 +39,10 @@ const schema = z.object({
    *  has shown nothing live for this many hours. */
   CHANNEL_IDLE_EXPIRY_HOURS: z.coerce.number().positive().default(12),
   QR_WINDOW_SECONDS: z.coerce.number().int().min(10).max(300).default(30),
+  /** Always-on machines apply a staged sender update after this many minutes without viewers (0 = never). */
+  UPDATE_IDLE_MINUTES: z.coerce.number().int().min(0).max(1440).default(10),
+  /** ...or inside this nightly window, machine local time ("HH:MM-HH:MM", or "off"). */
+  UPDATE_WINDOW: z.string().regex(/^(off|([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-4]):[0-5][0-9])$/).default("03:00-05:00"),
   /** Trust X-Forwarded-For (behind a reverse proxy / tunnel). */
   TRUST_PROXY: z.stringbool().default(true),
   /** Fake relay state (no LiveKit) for demos and UI screenshots. */

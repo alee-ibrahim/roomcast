@@ -45,6 +45,11 @@ export interface SenderStats {
   droppedFrames?: number | null;
 }
 
+export interface UpdateWhen {
+  idleMinutes: number | null;
+  window: string | null;
+}
+
 export interface Machine {
   id: string;
   code: string;
@@ -64,6 +69,12 @@ export interface Machine {
   updateChannel: "stable" | "beta";
   updateHold: boolean;
   updatePin: string | null;
+  /** Per-machine override (null = server default; 0 / "off" = rule off) */
+  updateIdleMinutes: number | null;
+  updateWindow: string | null;
+  /** Effective rules the sender gets (null = rule off) */
+  updateWhen: UpdateWhen;
+  updateDefaults: { idleMinutes: number; window: string };
   stats: SenderStats | null;
   statsAt: string | null;
   link: string;
