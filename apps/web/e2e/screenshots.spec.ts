@@ -53,9 +53,11 @@ for (const w of WIDTHS) {
     await page.getByRole("button", { name: "Add machine" }).first().click();
     await page.getByRole("dialog").waitFor({ timeout: 20_000 });
     await page.getByLabel("Name").fill(`Library laptop ${w}`);
+    await page.waitForTimeout(600);
     await page.screenshot({ path: `${OUT}/05-machines-add-dialog-${w}.png` });
     await page.getByRole("button", { name: "Add machine" }).last().click();
     await page.getByText("Machine added").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(600);
     await page.screenshot({ path: `${OUT}/06-machines-added-token-${w}.png` });
     await page.getByRole("button", { name: "Done" }).click();
 
@@ -72,6 +74,7 @@ for (const w of WIDTHS) {
     // (the display link of hall-pc is seeded for the public display page; rotate the laptop's instead)
     await page.getByRole("button", { name: "Display link" }).click();
     await page.getByText("Entrance display link").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(600);
     await page.screenshot({ path: `${OUT}/08-machine-display-link-${w}.png` });
     await page.getByRole("button", { name: "Done" }).click();
 

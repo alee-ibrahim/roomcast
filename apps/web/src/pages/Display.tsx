@@ -6,6 +6,7 @@ import { QrCode } from "@/components/qr-code";
 interface DisplayQr {
   channel: { name: string; code: string };
   url: string;
+  link: string;
   rotating: boolean;
   expiresIn: number | null;
 }
@@ -55,6 +56,7 @@ export function DisplayPage() {
         <p className="text-sm font-medium tracking-wide text-neutral-500 uppercase">Watch on your phone</p>
         <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">{qr?.channel.name ?? "…"}</h1>
         <p className="text-base text-neutral-600 md:text-xl">Scan with your camera to see the screen up close.</p>
+        {qr && <p className="font-mono text-sm break-all text-neutral-500 md:text-base">{qr.link.replace(/^https?:\/\//, "")}</p>}
       </div>
     </div>
   );

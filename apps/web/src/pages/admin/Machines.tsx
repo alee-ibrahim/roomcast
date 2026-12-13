@@ -96,7 +96,7 @@ function NewMachineDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                 Paste this into the tray app's config (tray → Open config). The token is shown only once. Its link is /s/{created.code}.
               </DialogDescription>
             </DialogHeader>
-            <pre className="overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs leading-5">{config}</pre>
+            <pre className="rounded-lg bg-muted p-3 font-mono text-xs leading-5 break-all whitespace-pre-wrap">{config}</pre>
             <DialogFooter>
               <Button variant="outline" onClick={() => copy(config, "Config")}>
                 <CopyIcon /> Copy config
