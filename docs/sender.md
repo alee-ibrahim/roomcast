@@ -1,7 +1,13 @@
 # Windows sender
 
 Requirements: Windows 10 2004 or Windows 11 (Windows Graphics Capture), a GPU with a hardware H.264 encoder
-(NVIDIA NVENC, Intel Quick Sync, AMD AMF) and its normal driver.
+(NVIDIA NVENC, Intel Quick Sync, AMD AMF) and its normal driver. Network: TCP 443 to the server and UDP 7882 (or TCP
+7881) to the media address.
+
+Once installed it needs nobody: it starts with Windows, publishes whenever its display exists, reconnects by itself
+and updates itself while it is not the live source. On the laptop, set `display` to the output that feeds the LED
+processor: the sender only publishes while that output is connected, which is how the room picks the laptop
+automatically.
 
 ## Install
 
@@ -12,6 +18,8 @@ Requirements: Windows 10 2004 or Windows 11 (Windows Graphics Capture), a GPU wi
 3. Paste the config values, set `display` (and `region` for the 9:16 LED area), save, tray → **Reload config**.
    `roomcast-sender.exe --displays` lists the displays with their numbers and positions.
 4. The tray icon turns green when streaming, red when the room is watching this machine (LIVE).
+5. Quality: by default three layers (full size, 720p, 360p) so each phone gets what its connection can take;
+   `simulcast = false` sends only the full-size layer (half the GPU encode work).
 
 ## Tray menu
 

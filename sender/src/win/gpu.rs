@@ -67,13 +67,21 @@ impl Gpu {
     }
 }
 
-/// BGRA capture texture (fixed size) -> NV12 output textures (a small pool, the encoder holds some of them).
+/// Our copy of the captured frame (BGRA, capture size): the capture pool's textures rotate under us.
+pub fn staging_texture(gpu: &Gpu, width: u32, height: u32) -> Result<ID3D11Texture2D> {
+    gpu.texture(
+        width,
+        height,
+        DXGI_FORMAT_B8G8R8A8_UNORM,
+        (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+    )
+}
+
+/// Staging texture -> NV12 output textures of one size (a small pool, the encoder holds some of them).
 pub struct Converter {
     video_context: ID3D11VideoContext,
     processor: ID3D11VideoProcessor,
     input_view: ID3D11VideoProcessorInputView,
-    /// Our copy of the captured frame (the capture pool's textures rotate under us).
-    pub staging: ID3D11Texture2D,
     outputs: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
     next: usize,
     pub out_w: u32,
@@ -82,7 +90,16 @@ pub struct Converter {
 
 impl Converter {
     /// `src_w/src_h`: capture size; `crop`: area of it to use; `out_w/out_h`: encoded size.
-    pub fn new(gpu: &Gpu, src_w: u32, src_h: u32, crop: RECT, out_w: u32, out_h: u32, pool: usize) -> Result<Self> {
+    pub fn new(
+        gpu: &Gpu,
+        staging: &ID3D11Texture2D,
+        src_w: u32,
+        src_h: u32,
+        crop: RECT,
+        out_w: u32,
+        out_h: u32,
+        pool: usize,
+    ) -> Result<Self> {
         let video_device: ID3D11VideoDevice = gpu.device.cast().context("no D3D11 video device")?;
         let video_context: ID3D11VideoContext = gpu.context.cast().context("no D3D11 video context")?;
         let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
@@ -99,12 +116,6 @@ impl Converter {
             unsafe { video_device.CreateVideoProcessorEnumerator(&desc) }.context("video processor enumerator")?;
         let processor = unsafe { video_device.CreateVideoProcessor(&enumerator, 0) }.context("video processor")?;
 
-        let staging = gpu.texture(
-            src_w,
-            src_h,
-            DXGI_FORMAT_B8G8R8A8_UNORM,
-            (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
-        )?;
         let in_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
             FourCC: 0,
             ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
@@ -113,7 +124,7 @@ impl Converter {
             },
         };
         let mut input_view = None;
-        unsafe { video_device.CreateVideoProcessorInputView(&staging, &enumerator, &in_desc, Some(&mut input_view)) }
+        unsafe { video_device.CreateVideoProcessorInputView(staging, &enumerator, &in_desc, Some(&mut input_view)) }
             .context("video processor input view")?;
         let input_view = input_view.ok_or_else(|| anyhow!("no input view"))?;
 
@@ -143,10 +154,10 @@ impl Converter {
             }
         }
 
-        Ok(Self { video_context, processor, input_view, staging, outputs, next: 0, out_w, out_h })
+        Ok(Self { video_context, processor, input_view, outputs, next: 0, out_w, out_h })
     }
 
-    /// Converts the current `staging` content into the next NV12 texture of the pool and returns it.
+    /// Converts the staging texture's current content into the next NV12 texture of the pool and returns it.
     pub fn convert(&mut self) -> Result<ID3D11Texture2D> {
         let (tex, view) = &self.outputs[self.next];
         self.next = (self.next + 1) % self.outputs.len();

@@ -1,4 +1,5 @@
-# End-to-end latency and load test: synthetic WHIP publisher -> app -> MediaMTX -> headless Chromium viewers,
+# End-to-end latency and load test: synthetic simulcast WHIP publisher -> app -> LiveKit -> headless Chromium viewers
+# plus LiveKit load-test subscribers,
 # baseline / 30 / 100 viewers / tc netem impairment. Report: artifact "latency-report" + job summary.
 name: Latency
 
@@ -25,6 +26,9 @@ jobs:
     timeout-minutes: 45
     env:
       SEED_DEVICE_TOKEN: rcd_ci_publisher_token_0123456789abcdef
+      LIVEKIT_API_KEY: ci-key
+      LIVEKIT_API_SECRET: ci-livekit-secret-0123456789-abcdefghij
+      LK_VERSION: "3.0.1"
       SCENARIOS: ${{ github.event.inputs.scenarios }}
     steps:
       - uses: actions/checkout@v7
@@ -47,6 +51,10 @@ jobs:
           docker compose up -d
           for i in $(seq 1 60); do curl -fs http://127.0.0.1:8080/healthz && break; sleep 1; done
           docker compose exec -T app node dist/seed-demo.mjs
+      - name: Install the LiveKit CLI (load tester)
+        run: |
+          curl -fsSL -o /tmp/lk.tgz "https://github.com/livekit/livekit-cli/releases/download/v${LK_VERSION}/lk_${LK_VERSION}_linux_amd64.tar.gz"
+          mkdir -p "$HOME/.local/bin" && tar -xzf /tmp/lk.tgz -C "$HOME/.local/bin" lk && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install Chromium
         run: pnpm --filter @roomcast/web exec playwright install --with-deps chromium
       - name: Run latency scenarios

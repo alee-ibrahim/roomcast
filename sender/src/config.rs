@@ -62,8 +62,12 @@ pub struct Config {
     pub height: u32,
     #[serde(default = "default_fps")]
     pub fps: u32,
+    /// Bitrate of the full-size layer
     #[serde(default = "default_bitrate")]
     pub bitrate_kbps: u32,
+    /// Also send 720p and 360p layers so each phone gets what its connection can take
+    #[serde(default = "yes")]
+    pub simulcast: bool,
     /// Show the QR code on the captured display (never part of the stream)
     #[serde(default = "yes")]
     pub qr_overlay: bool,
@@ -119,6 +123,8 @@ width = 0
 height = 0
 fps = 30
 bitrate_kbps = 3000
+# Adaptive quality: also send 720p and 360p layers (phones on weak Wi-Fi/mobile get a smaller one automatically).
+simulcast = true
 
 # QR overlay on the wall (never part of the stream). Corner: top-left, top-right, bottom-left, bottom-right.
 qr_overlay = true
@@ -210,6 +216,41 @@ impl Config {
     }
 }
 
+/// One simulcast layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layer {
+    pub rid: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub kbps: u32,
+}
+
+impl Config {
+    /// Layers to encode, lowest first (LiveKit rids q/h/f). The top layer is `output_size`; lower layers have a
+    /// short side of 720 and 360 pixels when the top layer is larger than that.
+    pub fn layers(&self, area_w: u32, area_h: u32) -> Vec<Layer> {
+        let (w, h) = self.output_size(area_w, area_h);
+        let full = Layer { rid: "f", width: w, height: h, kbps: self.bitrate_kbps };
+        if !self.simulcast {
+            return vec![full];
+        }
+        let even = |v: f64| ((v as u32).max(2)) & !1;
+        let short = w.min(h) as f64;
+        let scaled = |target: f64| (even(w as f64 * target / short), even(h as f64 * target / short));
+        let mut out = Vec::new();
+        if short > 400.0 {
+            let (qw, qh) = scaled(360.0);
+            out.push(Layer { rid: "q", width: qw, height: qh, kbps: (self.bitrate_kbps * 13 / 100).max(250) });
+        }
+        if short > 800.0 {
+            let (hw, hh) = scaled(720.0);
+            out.push(Layer { rid: "h", width: hw, height: hh, kbps: (self.bitrate_kbps / 2).max(600) });
+        }
+        out.push(full);
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +266,19 @@ mod tests {
         assert_eq!(cfg.source, Source::Laptop);
         assert_eq!(cfg.whip_url(), "https://cast.example.org/api/ingest/main-hall/laptop/whip");
         assert_eq!(cfg.qr_corner, Corner::BottomRight);
+    }
+
+    #[test]
+    fn three_layers_for_a_portrait_wall() {
+        let cfg = Config::parse(&filled()).unwrap();
+        let l = cfg.layers(1080, 1920);
+        assert_eq!(l.iter().map(|x| x.rid).collect::<Vec<_>>(), vec!["q", "h", "f"]);
+        assert_eq!((l[0].width, l[0].height), (360, 640));
+        assert_eq!((l[1].width, l[1].height), (720, 1280));
+        assert_eq!((l[2].width, l[2].height), (1080, 1920));
+        let mut single = cfg.clone();
+        single.simulcast = false;
+        assert_eq!(single.layers(1080, 1920).len(), 1);
     }
 
     #[test]

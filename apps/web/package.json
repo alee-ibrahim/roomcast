@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run",
+    "test": "vitest run src",
     "screenshots": "playwright test -c e2e/screenshots.config.ts"
   },
   "dependencies": {
@@ -17,6 +17,7 @@
     "@tanstack/react-query": "5.108.7",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
+    "livekit-client": "2.26.3",
     "lucide-react": "1.91.0",
     "qrcode": "1.5.4",
     "react": "19.3.1",

@@ -1,13 +1,21 @@
-# HTTPS in front of the roomcast app.
-#   Cloud mode: leave CADDY_TLS empty -> automatic certificates (Let's Encrypt, HTTP-01; ports 80/443 public).
-#   Local mode: the domain points at a LAN IP, so HTTP-01 cannot work. Either
-#     - CADDY_TLS="tls /certs/fullchain.pem /certs/privkey.pem" with a certificate you obtained via DNS-01, or
-#     - a Caddy build with your DNS provider's module and CADDY_TLS="tls { dns <provider> <token> }" (docs/deploy.md).
+# HTTPS in front of roomcast. /lk/* is LiveKit's signalling (WebSocket), everything else the app.
+#   CADDY_TLS empty            automatic certificates (Let's Encrypt; cloud mode, ports 80/443 public)
+#   CADDY_TLS="tls internal"   Caddy's own local CA: for testing only, phones warn until its root is installed
+#                              (docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .)
+#   CADDY_TLS="tls /certs/fullchain.pem /certs/privkey.pem"
+#                              a real certificate for a domain pointed at the LAN IP, obtained via DNS-01 (docs/deploy.md)
 {$DOMAIN} {
 	{$CADDY_TLS}
 	encode zstd gzip
-	reverse_proxy app:8080 {
-		# server-sent events (live source switching) must not be buffered
-		flush_interval -1
+
+	handle_path /lk/* {
+		reverse_proxy livekit:7880
+	}
+
+	handle {
+		reverse_proxy app:8080 {
+			# server-sent events (live source switching) must not be buffered
+			flush_interval -1
+		}
 	}
 }

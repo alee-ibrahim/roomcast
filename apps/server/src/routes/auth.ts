@@ -48,7 +48,7 @@ export function authRoutes(deps: Deps) {
   };
 
   app.get("/config", (c) =>
-    c.json({ local: cfg.localLogin, oidc: cfg.oidc, oidcLabel: cfg.OIDC_LABEL, mode: cfg.ROOMCAST_MODE }),
+    c.json({ local: cfg.localLogin, oidc: cfg.oidc, oidcLabel: cfg.OIDC_LABEL, mode: cfg.ROOMCAST_MODE, qrRotation: cfg.qrRotation }),
   );
 
   app.get("/me", async (c) => {

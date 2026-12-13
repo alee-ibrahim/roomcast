@@ -13,16 +13,12 @@ const schema = z.object({
   PUBLIC_URL: z.url(),
   /** Signs admin and viewer cookies and internal media tokens. At least 32 characters. */
   SESSION_SECRET: z.string().min(32),
-  /** MediaMTX WebRTC HTTP listener (WHIP/WHEP), reachable from the app only. */
-  MEDIAMTX_URL: z.url().default("http://mediamtx:8889"),
-  /** MediaMTX control API. */
-  MEDIAMTX_API_URL: z.url().default("http://mediamtx:9997"),
-  MEDIAMTX_API_USER: z.string().default("roomcast"),
-  MEDIAMTX_API_PASSWORD: z.string().min(16),
-  /** Shared secret in the auth hook URL MediaMTX calls (authHTTPAddress=.../internal/mediamtx/auth?key=...). */
-  MEDIAMTX_HOOK_KEY: z.string().min(16),
-  /** JSON array of RTCIceServer objects given to viewers, e.g. a TURN server. */
-  ICE_SERVERS: z.string().default("[]"),
+  /** LiveKit server as the app reaches it (HTTP API + WHIP), e.g. http://livekit:7880 */
+  LIVEKIT_URL: z.url().default("http://livekit:7880"),
+  /** LiveKit signalling URL for browsers; default: PUBLIC_URL with ws(s):// and the /lk prefix (reverse proxy) */
+  LIVEKIT_PUBLIC_URL: z.string().optional(),
+  LIVEKIT_API_KEY: z.string().min(3),
+  LIVEKIT_API_SECRET: z.string().min(32),
   ADMIN_EMAIL: z.string().optional(),
   ADMIN_PASSWORD: z.string().optional(),
   OIDC_ISSUER: z.string().optional(),
@@ -37,11 +33,13 @@ const schema = z.object({
   ROOMCAST_MODE: z.enum(["local", "cloud"]).default("local"),
   /** Rolling (time-window HMAC) QR codes. Default: off in local mode, on in cloud mode. */
   QR_ROTATION: z.stringbool().optional(),
-  VIEWER_MAX_HOURS: z.coerce.number().positive().default(4),
+  /** Cloud mode with rolling QR: a viewer's access lasts while the room is in use and ends only after the room
+   *  has had no live source for this many hours. */
+  ROOM_IDLE_EXPIRY_HOURS: z.coerce.number().positive().default(12),
   QR_WINDOW_SECONDS: z.coerce.number().int().min(10).max(300).default(30),
   /** Trust X-Forwarded-For (behind a reverse proxy / tunnel). */
   TRUST_PROXY: z.stringbool().default(true),
-  /** Fake relay state (no MediaMTX) for demos and UI screenshots. */
+  /** Fake relay state (no LiveKit) for demos and UI screenshots. */
   DEMO_MEDIA: z.stringbool().default(false),
   WEB_DIST: z.string().optional(),
 });
@@ -49,7 +47,7 @@ const schema = z.object({
 export type Config = z.infer<typeof schema> & {
   adminEmails: string[];
   adminGroups: string[];
-  iceServers: unknown[];
+  livekitPublicUrl: string;
   localLogin: boolean;
   oidc: boolean;
   secureCookies: boolean;
@@ -58,19 +56,13 @@ export type Config = z.infer<typeof schema> & {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = schema.parse(env);
-  let iceServers: unknown[] = [];
-  try {
-    const v: unknown = JSON.parse(parsed.ICE_SERVERS);
-    if (Array.isArray(v)) iceServers = v;
-  } catch {
-    throw new Error("ICE_SERVERS must be a JSON array");
-  }
+  const publicUrl = parsed.PUBLIC_URL.replace(/\/+$/, "");
   return {
     ...parsed,
-    PUBLIC_URL: parsed.PUBLIC_URL.replace(/\/+$/, ""),
+    PUBLIC_URL: publicUrl,
     adminEmails: list(parsed.OIDC_ADMIN_EMAILS).map((e) => e.toLowerCase()),
     adminGroups: list(parsed.OIDC_ADMIN_GROUPS),
-    iceServers,
+    livekitPublicUrl: (parsed.LIVEKIT_PUBLIC_URL ?? `${publicUrl.replace(/^http/, "ws")}/lk`).replace(/\/+$/, ""),
     localLogin: Boolean(parsed.ADMIN_EMAIL && parsed.ADMIN_PASSWORD),
     oidc: Boolean(parsed.OIDC_ISSUER && parsed.OIDC_CLIENT_ID),
     secureCookies: parsed.PUBLIC_URL.startsWith("https://"),

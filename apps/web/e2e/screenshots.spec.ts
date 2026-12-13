@@ -66,10 +66,10 @@ for (const w of WIDTHS) {
     await page.getByText("Sender token").waitFor();
     await page.screenshot({ path: `${OUT}/08-room-sender-token-${w}.png` });
     await page.getByRole("button", { name: "Done" }).click();
-    await page.getByRole("button", { name: "End session" }).click();
-    await page.getByRole("alertdialog").waitFor();
-    await page.screenshot({ path: `${OUT}/09-room-end-session-${w}.png` });
-    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Display link" }).click();
+    await page.getByText("Entrance display link").waitFor();
+    await page.screenshot({ path: `${OUT}/09-room-display-link-${w}.png` });
+    await page.getByRole("button", { name: "Done" }).click();
 
     await page.goto("/admin/devices");
     await page.getByText("Main Hall laptop").first().waitFor();

@@ -4,7 +4,7 @@ import { useParams } from "react-router";
 import { QrCode } from "@/components/qr-code";
 
 interface DisplayQr {
-  room: { name: string; slug: string; open: boolean };
+  room: { name: string; slug: string };
   url: string;
   rotating: boolean;
   expiresIn: number | null;
@@ -55,7 +55,6 @@ export function DisplayPage() {
         <p className="text-sm font-medium tracking-wide text-neutral-500 uppercase">Watch on your phone</p>
         <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">{qr?.room.name ?? "…"}</h1>
         <p className="text-base text-neutral-600 md:text-xl">Scan with your camera to see the screen up close.</p>
-        {qr && !qr.room.open && <p className="text-base font-medium text-red-600">Streaming has not started yet.</p>}
       </div>
     </div>
   );

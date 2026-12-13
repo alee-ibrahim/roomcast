@@ -2,13 +2,14 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import { type AppEnv, type Deps, SLUG_RE, audit } from "../context.ts";
-import type { DeviceRow, RoomRow, Source, ViewerSessionRow } from "../db.ts";
+import type { DeviceRow, RoomRow, ViewerStatsRow } from "../db.ts";
 import type { RoomLive } from "../live.ts";
-import { kickReaders, qrUrl, roomById } from "../rooms.ts";
+import { qrUrl, removeViewers, roomById } from "../rooms.ts";
 import { randomToken, sha256 } from "../tokens.ts";
 import { requireAdmin } from "./auth.ts";
 
-const offline: RoomLive["sources"] = { laptop: { online: false, viewers: 0 }, pc: { online: false, viewers: 0 } };
+const offline: RoomLive["sources"] = { laptop: { online: false, layers: 0 }, pc: { online: false, layers: 0 } };
+const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
 
 function deviceJson(d: DeviceRow & { room_slug?: string; room_name?: string }) {
   return {
@@ -27,22 +28,24 @@ function deviceJson(d: DeviceRow & { room_slug?: string; room_name?: string }) {
     updateChannel: d.update_channel,
     updateHold: d.update_hold,
     updatePin: d.update_pin,
+    stats: d.stats,
+    statsAt: d.stats_at,
+    contentChangedAt: d.content_changed_at,
   };
 }
 
-function sessionJson(s: ViewerSessionRow & { room_slug?: string; room_name?: string }) {
+function viewerJson(v: ViewerStatsRow & { room_slug?: string; room_name?: string }) {
   return {
-    id: s.id,
-    roomId: s.room_id,
-    roomSlug: s.room_slug,
-    roomName: s.room_name,
-    createdAt: s.created_at,
-    expiresAt: s.expires_at,
-    lastSeenAt: s.last_seen_at,
-    ip: s.ip,
-    userAgent: s.user_agent,
-    stats: s.stats,
-    statsAt: s.stats_at,
+    id: v.id,
+    roomId: v.room_id,
+    roomSlug: v.room_slug,
+    roomName: v.room_name,
+    sessionId: v.session_id,
+    ip: v.ip,
+    userAgent: v.user_agent,
+    firstSeenAt: v.first_seen_at,
+    lastSeenAt: v.last_seen_at,
+    stats: v.stats,
   };
 }
 
@@ -57,6 +60,11 @@ function p95(values: (number | null | undefined)[]): number | null {
   return v[Math.min(v.length - 1, Math.floor(v.length * 0.95))]!;
 }
 
+/** Viewers that reported stats in the last 30 s count as watching. */
+const ACTIVE_VIEWERS = `select v.*, r.slug as room_slug, r.name as room_name
+       from viewer_stats v join rooms r on r.id = v.room_id
+      where v.last_seen_at > now() - interval '30 seconds'`;
+
 export function adminRoutes(deps: Deps) {
   const { cfg, db, live, relay } = deps;
   const app = new Hono<AppEnv>();
@@ -69,11 +77,11 @@ export function adminRoutes(deps: Deps) {
       slug: r.slug,
       name: r.name,
       liveSource: r.live_source,
-      effectiveSource: l?.effective ?? r.live_source,
-      failover: r.failover,
-      open: r.is_open,
+      effectiveSource: l?.effective ?? (r.live_source === "auto" ? "laptop" : r.live_source),
+      reason: l?.reason ?? null,
+      autoIdleMinutes: r.auto_idle_minutes,
       epoch: r.epoch,
-      sessionStartedAt: r.session_started_at,
+      lastActiveAt: r.last_active_at,
       overlayEnabled: r.overlay_enabled,
       hasDisplayKey: Boolean(r.display_key_hash),
       sources: l?.sources ?? offline,
@@ -81,10 +89,6 @@ export function adminRoutes(deps: Deps) {
       ...extra,
     };
   };
-
-  const activeSessionsSql = `select s.*, r.slug as room_slug, r.name as room_name
-       from viewer_sessions s join rooms r on r.id = s.room_id
-      where s.revoked_at is null and s.expires_at > now() and s.epoch = r.epoch and r.is_open`;
 
   app.get("/overview", async (c) => {
     const rooms = (await db.query<RoomRow>("select * from rooms order by name")).rows;
@@ -95,7 +99,6 @@ export function adminRoutes(deps: Deps) {
            from devices where revoked_at is null`,
       )
     ).rows[0]!;
-    const sessions = (await db.query<{ n: string }>(`select count(*) as n from (${activeSessionsSql}) x`)).rows[0]!;
     const lives = rooms.map((r) => live.get(r.slug));
     return c.json({
       relayOk: live.relayOk || cfg.DEMO_MEDIA,
@@ -104,7 +107,6 @@ export function adminRoutes(deps: Deps) {
       rooms: rooms.length,
       liveRooms: lives.filter((l) => l && (l.sources.laptop.online || l.sources.pc.online)).length,
       viewers: lives.reduce((a, l) => a + (l?.viewers ?? 0), 0),
-      sessions: Number(sessions.n),
       devices: Number(devices.total),
       devicesOnline: Number(devices.online),
     });
@@ -144,27 +146,36 @@ export function adminRoutes(deps: Deps) {
     const room = await roomById(db, c.req.param("id"));
     if (!room) return c.json({ error: "not_found" }, 404);
     const devices = (
-      await db.query<DeviceRow>("select * from devices where room_id = $1 order by revoked_at nulls first, source, created_at", [room.id])
+      await db.query<DeviceRow>(
+        "select * from devices where room_id = $1 order by revoked_at nulls first, source, created_at",
+        [room.id],
+      )
     ).rows;
-    const sessions = (
-      await db.query<ViewerSessionRow>(`${activeSessionsSql} and s.room_id = $1 order by s.created_at desc limit 500`, [room.id])
+    const viewers = (
+      await db.query<ViewerStatsRow>(`${ACTIVE_VIEWERS} and v.room_id = $1 order by v.first_seen_at desc limit 500`, [
+        room.id,
+      ])
     ).rows;
-    const fresh = sessions.filter((s) => s.stats && s.stats_at && s.stats_at.getTime() > Date.now() - 30_000);
+    const s = viewers.map((v) => v.stats);
     const stats = {
-      reporting: fresh.length,
-      latencyAvgMs: avg(fresh.map((s) => s.stats?.latencyMs)),
-      latencyP95Ms: p95(fresh.map((s) => s.stats?.latencyMs)),
-      rttAvgMs: avg(fresh.map((s) => s.stats?.rttMs)),
-      lossAvgPct: avg(fresh.map((s) => s.stats?.lossPct)),
-      kbpsAvg: avg(fresh.map((s) => s.stats?.kbps)),
-      fpsAvg: avg(fresh.map((s) => s.stats?.fps)),
-      reconnects: fresh.reduce((a, s) => a + (s.stats?.reconnects ?? 0), 0),
+      reporting: viewers.length,
+      latencyAvgMs: avg(s.map((x) => x.latencyMs)),
+      latencyP95Ms: p95(s.map((x) => x.latencyMs)),
+      rttAvgMs: avg(s.map((x) => x.rttMs)),
+      lossAvgPct: avg(s.map((x) => x.lossPct)),
+      kbpsAvg: avg(s.map((x) => x.kbps)),
+      fpsAvg: avg(s.map((x) => x.fps)),
+      reconnects: s.reduce((a, x) => a + (x.reconnects ?? 0), 0),
+      layers: s.reduce<Record<string, number>>((acc, x) => {
+        if (x.layer) acc[x.layer] = (acc[x.layer] ?? 0) + 1;
+        return acc;
+      }, {}),
     };
     return c.json(
       roomJson(room, {
         qr: qrUrl(cfg, room),
         devices: devices.map(deviceJson),
-        sessions: sessions.map(sessionJson),
+        viewerList: viewers.map(viewerJson),
         stats,
       }),
     );
@@ -172,8 +183,8 @@ export function adminRoutes(deps: Deps) {
 
   const patchRoom = z.object({
     name: z.string().trim().min(1).max(80).optional(),
-    liveSource: z.enum(["laptop", "pc"]).optional(),
-    failover: z.boolean().optional(),
+    liveSource: z.enum(["auto", "laptop", "pc"]).optional(),
+    autoIdleMinutes: z.number().int().min(0).max(24 * 60).optional(),
     overlayEnabled: z.boolean().optional(),
   });
 
@@ -184,9 +195,9 @@ export function adminRoutes(deps: Deps) {
     const room = (
       await db.query<RoomRow>(
         `update rooms set name = coalesce($2, name), live_source = coalesce($3, live_source),
-                failover = coalesce($4, failover), overlay_enabled = coalesce($5, overlay_enabled)
+                auto_idle_minutes = coalesce($4, auto_idle_minutes), overlay_enabled = coalesce($5, overlay_enabled)
           where id = $1 returning *`,
-        [c.req.param("id"), b.name ?? null, b.liveSource ?? null, b.failover ?? null, b.overlayEnabled ?? null],
+        [c.req.param("id"), b.name ?? null, b.liveSource ?? null, b.autoIdleMinutes ?? null, b.overlayEnabled ?? null],
       )
     ).rows[0];
     if (!room) return c.json({ error: "not_found" }, 404);
@@ -199,39 +210,23 @@ export function adminRoutes(deps: Deps) {
     const room = await roomById(db, c.req.param("id"));
     if (!room) return c.json({ error: "not_found" }, 404);
     await db.query("delete from rooms where id = $1", [room.id]);
-    await kickReaders(relay, room.slug).catch(() => 0);
+    await removeViewers(relay, room.slug).catch(() => 0);
     await audit(db, c.get("admin").email, "room.delete", null, { slug: room.slug });
     await live.refresh();
     return c.body(null, 204);
   });
 
-  // End the room session: new epoch (old cookies and QR codes stop working), close, kick every viewer.
-  app.post("/rooms/:id/end-session", async (c) => {
+  // Rolling-QR mode: new epoch, so every viewer has to scan again; everyone is disconnected now.
+  app.post("/rooms/:id/revoke-viewers", async (c) => {
     const room = (
-      await db.query<RoomRow>(
-        "update rooms set epoch = epoch + 1, is_open = false where id = $1 returning *",
-        [c.req.param("id")],
-      )
+      await db.query<RoomRow>("update rooms set epoch = epoch + 1 where id = $1 returning *", [c.req.param("id")])
     ).rows[0];
     if (!room) return c.json({ error: "not_found" }, 404);
     await db.query("update viewer_sessions set revoked_at = now() where room_id = $1 and revoked_at is null", [room.id]);
     await live.refresh();
-    const kicked = await kickReaders(relay, room.slug).catch(() => 0);
-    await audit(db, c.get("admin").email, "room.end_session", room.id, { kicked });
-    return c.json({ ...roomJson(room), kicked });
-  });
-
-  app.post("/rooms/:id/start-session", async (c) => {
-    const room = (
-      await db.query<RoomRow>(
-        "update rooms set is_open = true, session_started_at = now() where id = $1 returning *",
-        [c.req.param("id")],
-      )
-    ).rows[0];
-    if (!room) return c.json({ error: "not_found" }, 404);
-    await audit(db, c.get("admin").email, "room.start_session", room.id);
-    await live.refresh();
-    return c.json(roomJson(room));
+    const removed = await removeViewers(relay, room.slug).catch(() => 0);
+    await audit(db, c.get("admin").email, "room.revoke_viewers", room.id, { removed });
+    return c.json({ ...roomJson(room), removed });
   });
 
   app.post("/rooms/:id/display-key", async (c) => {
@@ -261,20 +256,11 @@ export function adminRoutes(deps: Deps) {
     const id = randomUUID();
     await db.query(
       "insert into devices (id, room_id, source, name, token_hash, token_prefix) values ($1, $2, $3, $4, $5, $6)",
-      [id, room.id, body.data.source as Source, body.data.name, sha256(token), token.slice(0, 10)],
+      [id, room.id, body.data.source, body.data.name, sha256(token), token.slice(0, 10)],
     );
     await audit(db, c.get("admin").email, "device.create", room.id, { id, source: body.data.source });
     // The token is shown once; only its hash is stored.
-    return c.json(
-      {
-        id,
-        token,
-        serverUrl: cfg.PUBLIC_URL,
-        room: room.slug,
-        source: body.data.source,
-      },
-      201,
-    );
+    return c.json({ id, token, serverUrl: cfg.PUBLIC_URL, room: room.slug, source: body.data.source }, 201);
   });
 
   app.get("/devices", async (c) => {
@@ -291,11 +277,7 @@ export function adminRoutes(deps: Deps) {
     name: z.string().trim().min(1).max(80).optional(),
     updateChannel: z.enum(["stable", "beta"]).optional(),
     updateHold: z.boolean().optional(),
-    updatePin: z
-      .string()
-      .regex(/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/)
-      .nullable()
-      .optional(),
+    updatePin: z.string().regex(SEMVER).nullable().optional(),
   });
 
   // Sender auto-update policy: channel, hold (stay on the installed version) or pin (exact version).
@@ -328,28 +310,30 @@ export function adminRoutes(deps: Deps) {
     return c.body(null, 204);
   });
 
-  app.get("/sessions", async (c) => {
+  app.get("/viewers", async (c) => {
     const roomId = c.req.query("roomId");
     const rows = (
-      await db.query<ViewerSessionRow & { room_slug: string; room_name: string }>(
-        `${activeSessionsSql} ${roomId ? "and s.room_id = $1" : ""} order by s.created_at desc limit 1000`,
+      await db.query<ViewerStatsRow & { room_slug: string; room_name: string }>(
+        `${ACTIVE_VIEWERS} ${roomId ? "and v.room_id = $1" : ""} order by v.first_seen_at desc limit 1000`,
         roomId ? [roomId] : [],
       )
     ).rows;
-    return c.json(rows.map(sessionJson));
+    return c.json(rows.map(viewerJson));
   });
 
-  app.delete("/sessions/:id", async (c) => {
-    const s = (
-      await db.query<ViewerSessionRow & { slug: string }>(
-        `update viewer_sessions v set revoked_at = coalesce(v.revoked_at, now()) from rooms r
-          where v.id = $1 and r.id = v.room_id returning v.*, r.slug`,
+  // Disconnect one viewer (rolling-QR mode: their session is revoked, so they must scan again).
+  app.delete("/viewers/:id", async (c) => {
+    const v = (
+      await db.query<ViewerStatsRow & { slug: string }>(
+        `select v.*, r.slug from viewer_stats v join rooms r on r.id = v.room_id where v.id = $1`,
         [c.req.param("id")],
       )
     ).rows[0];
-    if (!s) return c.json({ error: "not_found" }, 404);
-    const kicked = await kickReaders(relay, s.slug, s.id).catch(() => 0);
-    await audit(db, c.get("admin").email, "session.revoke", s.room_id, { id: s.id, kicked });
+    if (!v) return c.json({ error: "not_found" }, 404);
+    if (v.session_id) await db.query("update viewer_sessions set revoked_at = now() where id = $1", [v.session_id]);
+    await db.query("delete from viewer_stats where id = $1", [v.id]);
+    const removed = await removeViewers(relay, v.slug, v.id).catch(() => 0);
+    await audit(db, c.get("admin").email, "viewer.remove", v.room_id, { id: v.id, removed });
     return c.body(null, 204);
   });
 

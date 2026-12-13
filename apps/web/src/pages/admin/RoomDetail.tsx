@@ -5,9 +5,8 @@ import {
   LaptopIcon,
   MonitorIcon,
   MonitorSmartphoneIcon,
-  PlayIcon,
   PlusIcon,
-  SquareIcon,
+  ShieldOffIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -37,8 +36,8 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { api, type Device, type RoomDetail, type Source, type ViewerSession } from "@/lib/api";
-import { deviceKind, kbps, ms, pct, sourceLabel, timeAgo, timeLeft } from "@/lib/format";
+import { api, type Device, type RoomDetail, type Source, type Viewer } from "@/lib/api";
+import { deviceKind, kbps, layerLabel, ms, pct, sourceLabel, timeAgo } from "@/lib/format";
 
 function copy(text: string, what: string) {
   void navigator.clipboard.writeText(text).then(
@@ -151,7 +150,9 @@ function DeviceRow({ d, onRevoke }: { d: Device; onRevoke: () => void }) {
             "Revoked"
           ) : (
             <>
-              <Dot on={online} /> {online ? "Online" : `Seen ${timeAgo(d.lastSeenAt)}`} · {d.version ? `v${d.version}` : d.tokenPrefix + "…"}
+              <Dot on={online} /> {online ? (d.stats?.status ?? "Online") : `Seen ${timeAgo(d.lastSeenAt)}`}
+              {d.version ? ` · v${d.version}` : ""}
+              {online && typeof d.stats?.gpuEncodePct === "number" ? ` · GPU ${Math.round(d.stats.gpuEncodePct)} %` : ""}
             </>
           )}
         </p>
@@ -165,21 +166,21 @@ function DeviceRow({ d, onRevoke }: { d: Device; onRevoke: () => void }) {
   );
 }
 
-function SessionCards({ sessions, onRevoke }: { sessions: ViewerSession[]; onRevoke: (s: ViewerSession) => void }) {
+function ViewerCards({ viewers, onRevoke }: { viewers: Viewer[]; onRevoke: (v: Viewer) => void }) {
   return (
     <div className="flex flex-col divide-y md:hidden">
-      {sessions.map((s) => (
-        <div key={s.id} className="flex items-start gap-2 py-2">
+      {viewers.map((v) => (
+        <div key={v.id} className="flex items-start gap-2 py-2">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">
-              {deviceKind(s.userAgent)} <span className="font-normal text-muted-foreground">· {s.ip ?? "–"}</span>
+              {deviceKind(v.userAgent)} <span className="font-normal text-muted-foreground">· {layerLabel(v.stats.layer)}</span>
             </p>
             <p className="text-xs text-muted-foreground">
-              Latency {ms(s.stats?.latencyMs)} · RTT {ms(s.stats?.rttMs)} · loss {pct(s.stats?.lossPct)} · {kbps(s.stats?.kbps)}
+              Latency {ms(v.stats.latencyMs)} · RTT {ms(v.stats.rttMs)} · loss {pct(v.stats.lossPct)} · {kbps(v.stats.kbps)}
             </p>
-            <p className="text-xs text-muted-foreground">Joined {timeAgo(s.createdAt)} · ends in {timeLeft(s.expiresAt)}</p>
+            <p className="text-xs text-muted-foreground">Watching since {timeAgo(v.firstSeenAt)}</p>
           </div>
-          <Button variant="ghost" size="icon-sm" aria-label="Revoke viewer" onClick={() => onRevoke(s)}>
+          <Button variant="ghost" size="icon-sm" aria-label="Disconnect viewer" onClick={() => onRevoke(v)}>
             <XIcon />
           </Button>
         </div>
@@ -188,37 +189,37 @@ function SessionCards({ sessions, onRevoke }: { sessions: ViewerSession[]; onRev
   );
 }
 
-function SessionTable({ sessions, onRevoke }: { sessions: ViewerSession[]; onRevoke: (s: ViewerSession) => void }) {
+function ViewerTable({ viewers, onRevoke }: { viewers: Viewer[]; onRevoke: (v: Viewer) => void }) {
   return (
     <div className="hidden md:block">
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>Viewer</TableHead>
+            <TableHead>Quality</TableHead>
             <TableHead className="text-right">Latency</TableHead>
             <TableHead className="text-right">RTT</TableHead>
             <TableHead className="text-right">Loss</TableHead>
             <TableHead className="text-right">Bitrate</TableHead>
-            <TableHead className="text-right">Reconnects</TableHead>
-            <TableHead>Joined</TableHead>
+            <TableHead className="hidden text-right lg:table-cell">Reconnects</TableHead>
             <TableHead className="w-10" />
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sessions.map((s) => (
-            <TableRow key={s.id}>
+          {viewers.map((v) => (
+            <TableRow key={v.id}>
               <TableCell>
-                <span className="font-medium">{deviceKind(s.userAgent)}</span>
-                <span className="ml-1.5 text-xs text-muted-foreground">{s.ip}</span>
+                <span className="font-medium">{deviceKind(v.userAgent)}</span>
+                <span className="ml-1.5 text-xs text-muted-foreground">{v.ip}</span>
               </TableCell>
-              <TableCell className="text-right tabular-nums">{ms(s.stats?.latencyMs)}</TableCell>
-              <TableCell className="text-right tabular-nums">{ms(s.stats?.rttMs)}</TableCell>
-              <TableCell className="text-right tabular-nums">{pct(s.stats?.lossPct)}</TableCell>
-              <TableCell className="text-right tabular-nums">{kbps(s.stats?.kbps)}</TableCell>
-              <TableCell className="text-right tabular-nums">{s.stats?.reconnects ?? 0}</TableCell>
-              <TableCell className="text-muted-foreground">{timeAgo(s.createdAt)}</TableCell>
+              <TableCell>{layerLabel(v.stats.layer)}</TableCell>
+              <TableCell className="text-right tabular-nums">{ms(v.stats.latencyMs)}</TableCell>
+              <TableCell className="text-right tabular-nums">{ms(v.stats.rttMs)}</TableCell>
+              <TableCell className="text-right tabular-nums">{pct(v.stats.lossPct)}</TableCell>
+              <TableCell className="text-right tabular-nums">{kbps(v.stats.kbps)}</TableCell>
+              <TableCell className="hidden text-right tabular-nums lg:table-cell">{v.stats.reconnects ?? 0}</TableCell>
               <TableCell>
-                <Button variant="ghost" size="icon-sm" aria-label="Revoke viewer" onClick={() => onRevoke(s)}>
+                <Button variant="ghost" size="icon-sm" aria-label="Disconnect viewer" onClick={() => onRevoke(v)}>
                   <XIcon />
                 </Button>
               </TableCell>
@@ -265,13 +266,15 @@ export function RoomDetailPage() {
   }
   const st = roomStatus(r);
   const activeDevices = r.devices.filter((d) => !d.revokedAt);
-  const revoke = (s: ViewerSession) =>
+  const revoke = (v: Viewer) =>
     setConfirm({
-      title: "Remove this viewer?",
-      description: "Their stream stops now; they can rejoin only by scanning the QR code again.",
-      action: "Remove",
+      title: "Disconnect this viewer?",
+      description: r.qr.rotating
+        ? "Their stream stops now; they can watch again only by scanning the QR code in the room."
+        : "Their stream stops now. In local mode anyone on the venue network can open the room again.",
+      action: "Disconnect",
       destructive: true,
-      onConfirm: () => void call(`/api/admin/sessions/${s.id}`, "DELETE", undefined, "Viewer removed"),
+      onConfirm: () => void call(`/api/admin/viewers/${v.id}`, "DELETE", undefined, "Viewer disconnected"),
     });
 
   return (
@@ -288,24 +291,20 @@ export function RoomDetailPage() {
             <Button variant="outline" nativeButton={false} render={<a href={`/r/${r.slug}?diag=1`} target="_blank" rel="noreferrer" />}>
               <ExternalLinkIcon /> Viewer
             </Button>
-            {r.open ? (
+            {r.qr.rotating && (
               <Button
                 variant="destructive"
                 onClick={() =>
                   setConfirm({
-                    title: `End the session in ${r.name}?`,
-                    description: "Every phone stops playing now and all QR codes shown so far stop working. Start a new session to let people in again.",
-                    action: "End session",
+                    title: `Revoke every viewer in ${r.name}?`,
+                    description: "All phones stop now and must scan the QR code in the room again. Only needed if a link leaked.",
+                    action: "Revoke all",
                     destructive: true,
-                    onConfirm: () => void call(`/api/admin/rooms/${r.id}/end-session`, "POST", undefined, "Session ended"),
+                    onConfirm: () => void call(`/api/admin/rooms/${r.id}/revoke-viewers`, "POST", undefined, "All viewers revoked"),
                   })
                 }
               >
-                <SquareIcon /> End session
-              </Button>
-            ) : (
-              <Button onClick={() => void call(`/api/admin/rooms/${r.id}/start-session`, "POST", undefined, "Session started")}>
-                <PlayIcon /> Start session
+                <ShieldOffIcon /> Revoke all viewers
               </Button>
             )}
           </>
@@ -317,24 +316,37 @@ export function RoomDetailPage() {
           <Card size="sm">
             <CardHeader>
               <CardTitle>Live source</CardTitle>
-              <CardDescription>Phones switch within a second, without a black gap.</CardDescription>
+              <CardDescription>
+                Showing <span className="font-medium text-foreground">{sourceLabel(r.effectiveSource).toLowerCase()}</span>
+                {r.reason ? ` (${r.reason})` : ""}. Auto picks the laptop while it is connected to the wall, else the PC.
+              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               <SourceSwitch room={r} className="max-w-md" />
-              <div className="flex flex-col gap-2 sm:flex-row sm:gap-6">
-                <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0">
-                  <Switch
-                    checked={r.failover}
-                    onCheckedChange={(v) => void call(`/api/admin/rooms/${r.id}`, "PATCH", { failover: v })}
-                  />
-                  Fall back to the other source when this one is offline
-                </label>
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-6">
+                {r.liveSource === "auto" && (
+                  <label className="flex min-h-11 flex-wrap items-center gap-2 text-sm sm:min-h-0">
+                    <span>Hand over to the PC when the laptop picture is unchanged for</span>
+                    <NativeSelect
+                      size="sm"
+                      aria-label="Laptop idle hand-over"
+                      value={String(r.autoIdleMinutes)}
+                      onChange={(e) => void call(`/api/admin/rooms/${r.id}`, "PATCH", { autoIdleMinutes: Number(e.target.value) })}
+                    >
+                      <NativeSelectOption value="0">never</NativeSelectOption>
+                      <NativeSelectOption value="5">5 min</NativeSelectOption>
+                      <NativeSelectOption value="10">10 min</NativeSelectOption>
+                      <NativeSelectOption value="20">20 min</NativeSelectOption>
+                      <NativeSelectOption value="30">30 min</NativeSelectOption>
+                    </NativeSelect>
+                  </label>
+                )}
                 <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0">
                   <Switch
                     checked={r.overlayEnabled}
                     onCheckedChange={(v) => void call(`/api/admin/rooms/${r.id}`, "PATCH", { overlayEnabled: v })}
                   />
-                  QR overlay on the wall
+                  QR code on the wall
                 </label>
               </div>
             </CardContent>
@@ -344,7 +356,7 @@ export function RoomDetailPage() {
             <CardHeader>
               <CardTitle>Viewers</CardTitle>
               <CardDescription>
-                {r.sessions.length} active · {r.stats.reporting} reporting stats in the last 30 s
+                {r.viewers} connected now · quality {Object.entries(r.stats.layers).map(([l, n]) => `${layerLabel(l)} ${n}`).join(", ") || "–"}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -356,10 +368,10 @@ export function RoomDetailPage() {
                 <Tile label="Bitrate avg" value={kbps(r.stats.kbpsAvg)} />
                 <Tile label="Reconnects" value={String(r.stats.reconnects)} />
               </div>
-              {r.sessions.length ? (
+              {r.viewerList.length ? (
                 <>
-                  <SessionCards sessions={r.sessions} onRevoke={revoke} />
-                  <SessionTable sessions={r.sessions} onRevoke={revoke} />
+                  <ViewerCards viewers={r.viewerList} onRevoke={revoke} />
+                  <ViewerTable viewers={r.viewerList} onRevoke={revoke} />
                 </>
               ) : (
                 <p className="py-4 text-center text-sm text-muted-foreground">Nobody is watching yet.</p>
@@ -372,7 +384,9 @@ export function RoomDetailPage() {
           <Card size="sm">
             <CardHeader>
               <CardTitle>QR code</CardTitle>
-              <CardDescription>{r.qr.rotating ? "Rolling: changes every 30 seconds." : "Static: works for anyone on the venue network."}</CardDescription>
+              <CardDescription>
+                {r.qr.rotating ? "Rolling: changes every 30 seconds; a scan keeps working while the room is in use." : "Static: anyone on the venue network can watch."}
+              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               <div className="mx-auto w-full max-w-56">

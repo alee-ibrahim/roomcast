@@ -1,75 +1,70 @@
 # Deploying roomcast
 
-Three containers do the work: the **app** (web + API), **MediaMTX** (media relay) and **Postgres**. Caddy in
-front gives HTTPS. One config switch, `ROOMCAST_MODE`, picks sensible defaults for where it runs.
+Four containers: the **app** (web + API), **LiveKit** (media relay, SFU), **Postgres** and **Caddy** (HTTPS; it also
+routes `/lk/*` to LiveKit's WebSocket signalling). `ROOMCAST_MODE` picks defaults for where it runs.
 
 ## Local mode (default): a server on the venue LAN
 
-Phones on the venue Wi-Fi and the room machines all talk to a small box on the LAN. Nothing goes to the internet and
-no port forwarding is needed.
+Phones on the venue Wi-Fi and the room machines talk to a small box on the LAN. No internet, no port forwarding,
+no access gate: anyone on the venue network who opens a room's link watches it.
 
-1. A machine with Docker (2 cores / 2 GB RAM is plenty), fixed LAN IP, e.g. `192.168.10.20`.
-2. `deploy/compose/.env`: `ROOMCAST_MODE=local`, `MEDIA_HOSTS=192.168.10.20`, `DOMAIN=cast.example.org`, secrets.
-3. **HTTPS**: point `cast.example.org` (A record, public DNS is fine) at the LAN IP. Let's Encrypt cannot reach a LAN
-   IP over HTTP, so get the certificate with **DNS-01**:
-   - any ACME client (e.g. `lego`, `acme.sh`, certbot with a DNS plugin) writes `fullchain.pem` / `privkey.pem` into
-     `deploy/compose/certs/` and you set `CADDY_TLS=tls /certs/fullchain.pem /certs/privkey.pem`; or
-   - build Caddy with your DNS provider's module (`xcaddy build --with github.com/caddy-dns/<provider>`), use that
-     image, and set `CADDY_TLS=tls { dns <provider> {env.DNS_API_TOKEN} }`.
-   Plain HTTP also plays video (receive-only WebRTC does not need a secure context), but browsers show "not secure"
-   and cookies are not marked Secure; use HTTPS for real events.
-4. `docker compose up -d`, open `https://cast.example.org/admin`.
+1. A machine with Docker (2–4 cores, 4 GB RAM), fixed LAN IP, e.g. `192.168.10.20`.
+2. `deploy/compose/.env` from `.env.example`: `ROOMCAST_MODE=local`, `MEDIA_HOST=192.168.10.20`,
+   `DOMAIN=cast.example.org` (or any name your LAN DNS resolves to the box), secrets, admin login.
+3. HTTPS:
+   - **Testing**: `CADDY_TLS=tls internal` (the default in `.env.example`). Caddy issues a certificate from its own
+     local CA. Phones show a warning until you install the root:
+     `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .` and install it on the test phones
+     (iOS: AirDrop/mail it, then Settings → General → About → Certificate Trust Settings).
+   - **Real events**: point a real domain (public DNS A record) at the LAN IP and get a certificate with **DNS-01**
+     (Let's Encrypt cannot reach a LAN IP over HTTP). Either an ACME client (`lego`, `acme.sh`, certbot with a DNS
+     plugin) writes `fullchain.pem` / `privkey.pem` to `deploy/compose/certs/` and you set
+     `CADDY_TLS=tls /certs/fullchain.pem /certs/privkey.pem`, or build Caddy with your DNS provider's module
+     (`xcaddy build --with github.com/caddy-dns/<provider>`) and use `CADDY_TLS=tls { dns <provider> {env.DNS_API_TOKEN} }`.
+4. `docker compose up -d`, open `https://<DOMAIN>/admin`, create rooms, add senders.
 
 ### LAN checklist
 
 | Check | Why |
 |---|---|
-| Guest Wi-Fi can reach the server on TCP 443 (and 80) and **UDP + TCP 8189** | client isolation usually blocks only client↔client, but guest VLANs/firewalls often block the LAN |
-| Room machines reach the server on TCP 443 and UDP 8189 | WHIP signalling + media |
-| Wi-Fi capacity: ~3 Mbps per viewer at the default bitrate (30 viewers ≈ 90 Mbps per room) | 5/6 GHz, enough APs per room |
-| Optional: captive portal / landing page links to the room list; entrance display shows a Wi-Fi-join QR (`WIFI:T:WPA;S:<ssid>;P:<pass>;;`) next to the room QR | two scans: join Wi-Fi, then watch |
-
-QR codes are **static** in local mode (being on the venue Wi-Fi is the gate). Set `QR_ROTATION=true` to use rolling
-codes anyway.
+| Guest Wi-Fi reaches the server on TCP 443 (and 80), **UDP 7882** and **TCP 7881** | client isolation usually blocks only client↔client, but guest VLANs often block the LAN |
+| Room machines reach the server on TCP 443, UDP 7882 / TCP 7881 | WHIP signalling + media |
+| Wi-Fi capacity: ~3 Mbps per viewer on good Wi-Fi (weak phones drop to 1.5 / 0.4 Mbps automatically) | 30 viewers ≈ 90 Mbps of airtime per room |
+| Optional: captive portal links to the rooms; entrance display shows a Wi-Fi-join QR (`WIFI:T:WPA;S:<ssid>;P:<pass>;;`) | join Wi-Fi, then scan the room QR |
 
 ## Cloud mode: a public VPS
 
-`ROOMCAST_MODE=cloud`, `MEDIA_HOSTS=<public IP>`, `DOMAIN` pointing at the VPS, `CADDY_TLS` empty (automatic
-certificates). Open TCP 80/443 and **UDP + TCP 8189**. Rolling QR codes are on by default.
+`ROOMCAST_MODE=cloud`, `MEDIA_HOST=<public IP>`, `DOMAIN` pointing at the VPS, `CADDY_TLS` empty (automatic
+certificates). Open TCP 80/443, **UDP 7882** and **TCP 7881**. Rolling QR codes are on: a scan keeps working while
+the room is in use and ends `ROOM_IDLE_EXPIRY_HOURS` (default 12) after the room was last live.
 
-For networks that block UDP and port 8189 entirely, run the optional TURN server (`docker compose --profile turn up
--d`, ports 3478 UDP/TCP and 5349 TLS, certificate in `certs/`) and set `ICE_SERVERS` (see `.env.example`).
+Very restrictive networks: enable LiveKit's embedded TURN in `deploy/livekit.yaml` (`turn:` section; TLS 5349 or
+443 on a second IP, UDP 3478).
 
-Egress is the main cost: viewers × bitrate (4 rooms × 30 viewers × 3 Mbps ≈ 360 Mbps).
+Egress is the main cost: viewers × the layer they get (≤ 3 Mbps each).
 
 ## Admin sign-in
 
 - Local admin: `ADMIN_EMAIL` + `ADMIN_PASSWORD`.
 - Any OIDC provider (Entra ID, Google, Keycloak, Authentik, …): `OIDC_ISSUER`, `OIDC_CLIENT_ID`,
-  `OIDC_CLIENT_SECRET`, and an allow-list `OIDC_ADMIN_EMAILS` and/or `OIDC_ADMIN_GROUPS` (`OIDC_GROUPS_CLAIM`,
-  default `groups`). Redirect URI: `https://<DOMAIN>/api/auth/oidc/callback`.
+  `OIDC_CLIENT_SECRET`, allow-list `OIDC_ADMIN_EMAILS` and/or `OIDC_ADMIN_GROUPS` (`OIDC_GROUPS_CLAIM`, default
+  `groups`). Redirect URI: `https://<DOMAIN>/api/auth/oidc/callback`.
 
 ## Updating the server
 
 Images: `ghcr.io/alee-ibrahim/roomcast:X.Y.Z` (also `X.Y`, `latest`, `main`). Pin `ROOMCAST_VERSION` in `.env` and
-update **between events**:
-
-```sh
-docker compose pull && docker compose up -d
-```
-
-Restarting MediaMTX drops every running stream (senders and phones reconnect within seconds); restarting the app
-briefly interrupts signalling and the live-source switch. If you use Watchtower or similar, run it in
-monitor-only/notify mode or on a schedule outside event hours. Database migrations run when the app starts.
+update **between events**: `docker compose pull && docker compose up -d`. Restarting LiveKit drops every stream for
+a few seconds (senders and phones reconnect by themselves); restarting the app briefly interrupts source switching.
+With Watchtower or similar, use monitor/notify mode or a schedule outside event hours. Migrations run at app start.
 
 ## Backups
 
-All state is in Postgres (rooms, senders, viewer sessions). Back it up like any database, e.g. nightly
-`docker compose exec postgres pg_dump -U roomcast roomcast | gzip > roomcast-$(date +%F).sql.gz`, and keep copies off
+All state is in Postgres (rooms, senders, viewer stats). Nightly:
+`docker compose exec postgres pg_dump -U roomcast roomcast | gzip > roomcast-$(date +%F).sql.gz`, copies kept off
 the box. Restore: `gunzip -c file.sql.gz | docker compose exec -T postgres psql -U roomcast roomcast`.
 
 ## Kubernetes
 
-`deploy/kubernetes/` has plain manifests (kustomize): app (2 replicas), MediaMTX (1 replica) with a LoadBalancer
-for UDP/TCP 8189 (`externalTrafficPolicy: Local`), an Ingress and a NetworkPolicy. Bring your own Postgres and its
-backups (e.g. CloudNativePG with continuous archiving) and your own secret management.
+`deploy/kubernetes/` (kustomize): app (2 replicas), LiveKit (1 replica) with a LoadBalancer for UDP 7882 / TCP 7881
+(`externalTrafficPolicy: Local`, set `NODE_IP` to its address), Ingress for the app and `/lk` → LiveKit. Bring your
+own Postgres and its backups, and your own secret management.

@@ -1,15 +1,14 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { type Browser, type BrowserContext, type Page, test } from "@playwright/test";
 
 /**
- * Synthetic publisher -> roomcast app (WHIP) -> MediaMTX -> viewers, on one machine (one clock).
+ * Synthetic publisher -> roomcast app (WHIP) -> LiveKit -> viewers, on one machine (one clock).
  *
- * - Publisher: a Chromium page draws the measurement barcode of Date.now() on a 1080x1920 canvas at 30 fps,
- *   captureStream() -> WebRTC (H.264 preferred, VP8 fallback) -> WHIP with a seeded device token.
+ * - Publisher: a Chromium page draws the measurement barcode of Date.now() on a 1080x1920 canvas at 30 fps and
+ *   publishes it with WHIP as 3-layer simulcast (q 360p, h 720p, f 1080p), like the Windows sender.
  * - Measuring viewers: real viewer pages (/r/<room>?diag=1) that decode the barcode from rendered frames.
- * - Load viewers: receive-only peer connections in one page; encoded frames are dropped before decoding
- *   (encoded insertable streams), so the load is on the relay, not on the test machine's CPU.
+ * - Load viewers: LiveKit's own load tester (`lk perf load-test`, pion subscribers, no decoding).
  * - Network impairment: tc netem on the loopback interface (all traffic goes over lo with host networking).
  */
 
@@ -17,7 +16,11 @@ const ROOM = process.env.ROOM ?? "main-hall";
 const TOKEN = process.env.SEED_DEVICE_TOKEN ?? "";
 const OUT = process.env.RESULTS_DIR ?? "latency-results";
 const MEASURE_S = Number(process.env.MEASURE_SECONDS ?? 25);
-const WARMUP_S = Number(process.env.WARMUP_SECONDS ?? 6);
+const WARMUP_S = Number(process.env.WARMUP_SECONDS ?? 8);
+const LK = process.env.LK_BIN ?? "lk";
+const LK_URL = process.env.LIVEKIT_URL ?? "ws://127.0.0.1:7880";
+const LK_KEY = process.env.LIVEKIT_API_KEY ?? "";
+const LK_SECRET = process.env.LIVEKIT_API_SECRET ?? "";
 const MEASURING = 3;
 
 interface Scenario {
@@ -84,8 +87,7 @@ async function startPublisher(browser: Browser): Promise<{ ctx: BrowserContext; 
       let n = 0;
       const draw = () => {
         n++;
-        const hue = (n * 2) % 360;
-        ctx.fillStyle = `hsl(${hue} 60% 35%)`;
+        ctx.fillStyle = `hsl(${(n * 2) % 360} 60% 35%)`;
         ctx.fillRect(0, 0, W, H);
         ctx.fillStyle = "#fff";
         ctx.font = "bold 120px sans-serif";
@@ -102,16 +104,19 @@ async function startPublisher(browser: Browser): Promise<{ ctx: BrowserContext; 
       draw();
       const stream = canvas.captureStream(30);
       const pc = new RTCPeerConnection();
-      const tr = pc.addTransceiver(stream.getVideoTracks()[0]!, { direction: "sendonly" });
+      const tr = pc.addTransceiver(stream.getVideoTracks()[0]!, {
+        direction: "sendonly",
+        sendEncodings: [
+          { rid: "q", scaleResolutionDownBy: 3, maxBitrate: 400_000, maxFramerate: 30 },
+          { rid: "h", scaleResolutionDownBy: 1.5, maxBitrate: 1_500_000, maxFramerate: 30 },
+          { rid: "f", maxBitrate: 3_000_000, maxFramerate: 30 },
+        ],
+      });
       const caps = RTCRtpSender.getCapabilities("video")?.codecs ?? [];
       const h264 = caps.filter((c) => c.mimeType === "video/H264" && /packetization-mode=1/.test(c.sdpFmtpLine ?? ""));
       const vp8 = caps.filter((c) => c.mimeType === "video/VP8");
       const chosen = h264.length ? "H264" : "VP8";
       tr.setCodecPreferences(h264.length ? h264 : vp8);
-      const params = tr.sender.getParameters();
-      params.encodings = [{ maxBitrate: 3_000_000, maxFramerate: 30 }];
-      params.degradationPreference = "maintain-resolution";
-      await tr.sender.setParameters(params).catch(() => undefined);
       await pc.setLocalDescription(await pc.createOffer());
       await new Promise<void>((r) => {
         if (pc.iceGatheringState === "complete") return r();
@@ -133,73 +138,39 @@ async function startPublisher(browser: Browser): Promise<{ ctx: BrowserContext; 
   return { ctx, page, codec };
 }
 
-async function startLoad(browser: Browser, count: number): Promise<{ ctx: BrowserContext; page: Page } | null> {
+/** LiveKit load tester: `count` subscribers for the scenario, output saved next to the report. */
+function startLoad(name: string, count: number, seconds: number): ChildProcess | null {
   if (count <= 0) return null;
-  const ctx = await browser.newContext();
-  const page = await ctx.newPage();
-  await page.goto(`/j/${ROOM}`);
-  await page.waitForURL(`**/r/${ROOM}`);
-  await page.evaluate(
-    async ({ room, count }) => {
-      type Load = { pc: RTCPeerConnection; frames: number; ok: boolean };
-      const loads: Load[] = [];
-      (window as unknown as { __load: Load[] }).__load = loads;
-      const one = async () => {
-        const pc = new RTCPeerConnection({ encodedInsertableStreams: true } as RTCConfiguration);
-        const l: Load = { pc, frames: 0, ok: false };
-        loads.push(l);
-        const tr = pc.addTransceiver("video", { direction: "recvonly" });
-        const r = tr.receiver as RTCRtpReceiver & { createEncodedStreams?: () => { readable: ReadableStream } };
-        if (r.createEncodedStreams) {
-          const { readable } = r.createEncodedStreams();
-          void readable.pipeTo(
-            new WritableStream({
-              write() {
-                l.frames++; // drop the frame: never decoded
-              },
-            }),
-          );
-        }
-        await pc.setLocalDescription(await pc.createOffer());
-        await new Promise((res) => setTimeout(res, 300));
-        const res = await fetch(`/api/rooms/${room}/whep?source=laptop`, {
-          method: "POST",
-          headers: { "content-type": "application/sdp" },
-          body: pc.localDescription!.sdp,
-        });
-        if (!res.ok) return;
-        await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
-        l.ok = true;
-      };
-      for (let i = 0; i < count; i += 10) {
-        await Promise.all(Array.from({ length: Math.min(10, count - i) }, () => one().catch(() => undefined)));
-      }
-    },
-    { room: ROOM, count },
+  const log = createWriteStream(`${OUT}/load-${name}.log`);
+  const child = spawn(
+    LK,
+    [
+      "perf",
+      "load-test",
+      "--url",
+      LK_URL,
+      "--api-key",
+      LK_KEY,
+      "--api-secret",
+      LK_SECRET,
+      "--room",
+      ROOM,
+      "--subscribers",
+      String(count),
+      "--video-publishers",
+      "0",
+      "--identity-prefix",
+      `load-${name}`,
+      "--num-per-second",
+      "20",
+      "--duration",
+      `${seconds}s`,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
   );
-  return { ctx, page };
-}
-
-async function loadStats(page: Page) {
-  return page.evaluate(async () => {
-    const loads = (window as unknown as { __load: { pc: RTCPeerConnection; frames: number; ok: boolean }[] }).__load ?? [];
-    let lost = 0;
-    let recv = 0;
-    let connected = 0;
-    let frames = 0;
-    for (const l of loads) {
-      if (l.pc.connectionState === "connected") connected++;
-      frames += l.frames;
-      const st = await l.pc.getStats();
-      st.forEach((s: Record<string, unknown>) => {
-        if (s.type === "inbound-rtp") {
-          lost += Number(s.packetsLost ?? 0);
-          recv += Number(s.packetsReceived ?? 0);
-        }
-      });
-    }
-    return { total: loads.length, connected, frames, lost, recv };
-  });
+  child.stdout?.pipe(log);
+  child.stderr?.pipe(log);
+  return child;
 }
 
 interface ViewerSample {
@@ -209,9 +180,8 @@ interface ViewerSample {
   fps: number | null;
   lossPct: number | null;
   freezes: number;
-  framesDropped: number;
   codec: string | null;
-  width: number | null;
+  layer: string | null;
 }
 
 async function viewerSample(page: Page): Promise<ViewerSample> {
@@ -224,9 +194,8 @@ async function viewerSample(page: Page): Promise<ViewerSample> {
       fps: r?.stats?.fps ?? null,
       lossPct: r?.stats?.lossPct ?? null,
       freezes: r?.stats?.freezes ?? 0,
-      framesDropped: r?.stats?.framesDropped ?? 0,
       codec: r?.stats?.codec ?? null,
-      width: r?.stats?.width ?? null,
+      layer: r?.stats?.layer ?? null,
     };
   });
 }
@@ -237,13 +206,13 @@ test("latency and load", async ({ browser }) => {
   const results: Record<string, unknown>[] = [];
   const pub = await startPublisher(browser);
   console.log(`publisher codec: ${pub.codec}`);
-  await new Promise((r) => setTimeout(r, 3000));
+  await new Promise((r) => setTimeout(r, 4000));
 
   for (const sc of SCENARIOS) {
     console.log(`\n=== ${sc.name}: ${sc.note}`);
     netem(sc.netem);
     const viewers: { ctx: BrowserContext; page: Page }[] = [];
-    let load: { ctx: BrowserContext; page: Page } | null = null;
+    const load = startLoad(sc.name, sc.viewers - MEASURING, WARMUP_S + MEASURE_S + 15);
     try {
       for (let i = 0; i < MEASURING; i++) {
         const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -251,47 +220,39 @@ test("latency and load", async ({ browser }) => {
         await page.goto(`/r/${ROOM}?diag=1`);
         viewers.push({ ctx, page });
       }
-      load = await startLoad(browser, sc.viewers - MEASURING);
       await new Promise((r) => setTimeout(r, WARMUP_S * 1000));
       // Start the measurement window: clear the viewers' latency buffers.
       await Promise.all(viewers.map((v) => v.page.evaluate(() => void (window.__roomcast && (window.__roomcast.latencies.length = 0)))));
       const before = await Promise.all(viewers.map((v) => viewerSample(v.page)));
-      const loadBefore = load ? await loadStats(load.page) : null;
       await new Promise((r) => setTimeout(r, MEASURE_S * 1000));
       const after = await Promise.all(viewers.map((v) => viewerSample(v.page)));
-      const loadAfter = load ? await loadStats(load.page) : null;
 
       const lat = after.flatMap((a) => a.latencies);
       const startups = after.map((a) => a.startupMs).filter((x): x is number => typeof x === "number");
-      const dLost = loadAfter && loadBefore ? loadAfter.lost - loadBefore.lost : 0;
-      const dRecv = loadAfter && loadBefore ? loadAfter.recv - loadBefore.recv : 0;
       const res = {
         scenario: sc.name,
         note: sc.note,
         viewers: sc.viewers,
         codec: after[0]?.codec ?? pub.codec,
-        width: after[0]?.width ?? null,
+        layers: after.map((a) => a.layer ?? "–").join("/"),
         latencySamples: lat.length,
         latencyP50: quantile(lat, 0.5),
         latencyP95: quantile(lat, 0.95),
         latencyMax: lat.length ? Math.round(Math.max(...lat)) : null,
         startupP50: quantile(startups, 0.5),
         startupMax: startups.length ? Math.round(Math.max(...startups)) : null,
-        fps: after.map((a) => a.fps).filter((x): x is number => typeof x === "number").map((x) => Math.round(x)),
-        viewerLossPct: after.map((a) => a.lossPct),
+        fps: after.map((a) => (typeof a.fps === "number" ? Math.round(a.fps) : null)),
+        lossPct: after.map((a) => a.lossPct),
         freezes: after.reduce((s, a, i) => s + a.freezes - before[i]!.freezes, 0),
         reconnects: after.reduce((s, a) => s + a.reconnects, 0),
-        loadConnected: loadAfter ? `${loadAfter.connected}/${loadAfter.total}` : null,
-        loadFps: loadAfter && loadBefore && loadAfter.total ? Math.round(((loadAfter.frames - loadBefore.frames) / loadAfter.total / MEASURE_S) * 10) / 10 : null,
-        loadLossPct: dLost + dRecv > 0 ? Math.round((Math.max(0, dLost) / (dLost + dRecv)) * 1000) / 10 : null,
       };
       console.log(JSON.stringify(res));
       results.push(res);
     } finally {
       netem(undefined);
       for (const v of viewers) await v.ctx.close();
-      if (load) await load.ctx.close();
-      await new Promise((r) => setTimeout(r, 2000));
+      load?.kill("SIGINT");
+      await new Promise((r) => setTimeout(r, 3000));
     }
   }
   await pub.ctx.close();
@@ -299,16 +260,16 @@ test("latency and load", async ({ browser }) => {
   writeFileSync(`${OUT}/report.json`, JSON.stringify({ publisherCodec: pub.codec, measureSeconds: MEASURE_S, results }, null, 2));
   const rows = results.map(
     (r) =>
-      `| ${r.scenario} | ${r.viewers} | ${r.latencyP50 ?? "–"} | ${r.latencyP95 ?? "–"} | ${r.latencyMax ?? "–"} | ${r.startupP50 ?? "–"} | ${(r.fps as number[]).join("/") || "–"} | ${r.freezes} | ${r.reconnects} | ${r.loadConnected ?? "–"} | ${r.loadFps ?? "–"} | ${r.loadLossPct ?? "–"} |`,
+      `| ${r.scenario} | ${r.viewers} | ${r.latencyP50 ?? "–"} | ${r.latencyP95 ?? "–"} | ${r.latencyMax ?? "–"} | ${r.startupP50 ?? "–"} | ${(r.fps as (number | null)[]).map((f) => f ?? "–").join("/")} | ${r.layers} | ${r.freezes} | ${r.reconnects} |`,
   );
   const md = [
     `# roomcast latency report`,
     ``,
-    `Publisher: headless Chromium canvas 1080x1920 @ 30 fps, ${pub.codec}, 3 Mbps cap → WHIP → MediaMTX → viewers. ${MEASURE_S} s per scenario.`,
-    `Latency = glass-to-glass estimate from the decoded barcode (render time − draw time), same machine clock. ms.`,
+    `Publisher: headless Chromium canvas 1080x1920 @ 30 fps, ${pub.codec}, simulcast q/h/f (0.4/1.5/3 Mbps) → WHIP → LiveKit → viewers. ${MEASURE_S} s per scenario.`,
+    `Latency = glass-to-glass estimate from the decoded barcode (render time − draw time), same machine clock, ms. Load viewers: \`lk perf load-test\` (logs: load-<scenario>.log).`,
     ``,
-    `| scenario | viewers | p50 | p95 | max | startup p50 | fps (3 viewers) | freezes | reconnects | load connected | load fps | load loss % |`,
-    `|---|---|---|---|---|---|---|---|---|---|---|---|`,
+    `| scenario | viewers | p50 | p95 | max | startup p50 | fps (3 viewers) | layer (3 viewers) | freezes | reconnects |`,
+    `|---|---|---|---|---|---|---|---|---|---|`,
     ...rows,
     ``,
     ...results.map((r) => `- **${r.scenario}**: ${r.note}`),

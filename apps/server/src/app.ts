@@ -7,7 +7,6 @@ import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv, Deps } from "./context.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { authRoutes } from "./routes/auth.ts";
-import { hookRoutes } from "./routes/hook.ts";
 import { viewerRoutes } from "./routes/viewer.ts";
 
 function webDist(configured?: string): string | undefined {
@@ -29,7 +28,8 @@ export function createApp(deps: Deps) {
         mediaSrc: ["'self'", "blob:", "mediastream:"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         scriptSrc: ["'self'"],
-        connectSrc: ["'self'"],
+        // LiveKit signalling (wss) may be on another origin (LIVEKIT_PUBLIC_URL).
+        connectSrc: ["'self'", "wss:", "ws:"],
         frameAncestors: ["'none'"],
       },
       referrerPolicy: "no-referrer",
@@ -46,12 +46,10 @@ export function createApp(deps: Deps) {
     }
   });
 
-  app.route("/", hookRoutes(deps));
   app.route("/", viewerRoutes(deps));
   app.route("/api/auth", authRoutes(deps));
   app.route("/api/admin", adminRoutes(deps));
   app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
-  app.all("/internal/*", (c) => c.body(null, 404));
 
   const dist = webDist(deps.cfg.WEB_DIST);
   if (dist) {

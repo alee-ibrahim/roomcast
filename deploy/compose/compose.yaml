@@ -1,11 +1,11 @@
-# roomcast with Docker Compose: app + Postgres + MediaMTX + Caddy (HTTPS).
+# roomcast with Docker Compose.
 #
 #   cp .env.example .env   # fill it in
 #   docker compose up -d
 #
-# Local mode (default): run on a small server on the venue LAN; MEDIA_HOSTS = its LAN IP.
-# Cloud mode: run on a public VPS; MEDIA_HOSTS = its public IP; ROOMCAST_MODE=cloud.
-# Optional TURN server: docker compose --profile turn up -d (see docs/deploy.md).
+# Local mode (default): run on a small server on the venue LAN; MEDIA_HOST = its LAN IP.
+# Cloud mode: run on a public VPS; MEDIA_HOST = its public IP; ROOMCAST_MODE=cloud.
+# app + Postgres + LiveKit (media relay) + Caddy (HTTPS; /lk -> LiveKit signalling).
 
 name: roomcast
 
@@ -35,24 +35,21 @@ services:
     environment:
       DATABASE_URL: postgres://roomcast:${POSTGRES_PASSWORD}@postgres:5432/roomcast
       PUBLIC_URL: https://${DOMAIN:?set DOMAIN}
-      MEDIAMTX_URL: http://mediamtx:8889
-      MEDIAMTX_API_URL: http://mediamtx:9997
+      LIVEKIT_URL: http://livekit:7880
 
-  mediamtx:
-    image: bluenviron/mediamtx:1.22.1
+  livekit:
+    image: livekit/livekit-server:v1.14.0
     restart: unless-stopped
-    depends_on:
-      - app
+    command: ["--config", "/etc/livekit.yaml"]
     environment:
-      MTX_AUTHHTTPADDRESS: http://app:8080/internal/mediamtx/auth?key=${MEDIAMTX_HOOK_KEY:?set MEDIAMTX_HOOK_KEY}
-      MTX_WEBRTCADDITIONALHOSTS: ${MEDIA_HOSTS:?set MEDIA_HOSTS}
-      MTX_WEBRTCIPSFROMINTERFACES: "no"
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET}"
+      NODE_IP: ${MEDIA_HOST:?set MEDIA_HOST}
     volumes:
-      - ../mediamtx.yml:/mediamtx.yml:ro
+      - ../livekit.yaml:/etc/livekit.yaml:ro
     ports:
-      # ICE media for senders and phones. Nothing else of MediaMTX is published.
-      - "8189:8189/udp"
-      - "8189:8189/tcp"
+      # Media for senders and phones (one UDP port, TCP fallback). Signalling goes through Caddy (/lk).
+      - "7882:7882/udp"
+      - "7881:7881/tcp"
 
   caddy:
     image: caddy:2.11.9-alpine
@@ -71,24 +68,6 @@ services:
       - ./certs:/certs:ro
       - caddy-data:/data
       - caddy-config:/config
-
-  coturn:
-    profiles: [turn]
-    image: coturn/coturn:4.19.2
-    restart: unless-stopped
-    network_mode: host
-    command:
-      - --lt-cred-mech
-      - --user=roomcast:${TURN_PASSWORD:-}
-      - --realm=${DOMAIN}
-      - --listening-port=3478
-      - --tls-listening-port=5349
-      - --cert=/certs/fullchain.pem
-      - --pkey=/certs/privkey.pem
-      - --no-cli
-      - --fingerprint
-    volumes:
-      - ./certs:/certs:ro
 
 volumes:
   postgres:

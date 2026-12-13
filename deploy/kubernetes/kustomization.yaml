@@ -1,4 +1,4 @@
-# The MediaMTX config lives one level up (shared with compose), so build with:
+# The LiveKit config lives one level up (shared with compose), so build with:
 #   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/kubernetes | kubectl apply -f -
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -6,9 +6,9 @@ resources:
   - roomcast.yaml
   # - secret.example.yaml   # or create Secret "roomcast" with your secret manager
 configMapGenerator:
-  - name: mediamtx
+  - name: livekit
     namespace: roomcast
     files:
-      - mediamtx.yml=../mediamtx.yml
+      - livekit.yaml=../livekit.yaml
 generatorOptions:
   disableNameSuffixHash: true

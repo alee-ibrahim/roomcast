@@ -2,7 +2,7 @@
   "name": "roomcast",
   "version": "0.1.0",
   "private": true,
-  "description": "Watch a room's LED wall on your phone: Windows screen sender, WHIP/WHEP relay and a rolling-QR viewer app.",
+  "description": "Watch a room's LED wall on your phone: Windows GPU screen sender (WHIP, simulcast), LiveKit relay and a zero-touch QR viewer app.",
   "license": "Apache-2.0",
   "type": "module",
   "packageManager": "pnpm@12.29.0",

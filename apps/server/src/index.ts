@@ -3,16 +3,14 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, migrate } from "./db.ts";
 import { LiveState } from "./live.ts";
-import { DemoRelay, MediaMtx } from "./mediamtx.ts";
+import { DemoRelay, LiveKit } from "./livekit.ts";
 import { Signer } from "./tokens.ts";
 
 const cfg = loadConfig();
 const db = createDb(cfg.DATABASE_URL);
 await migrate(db);
 
-const relay = cfg.DEMO_MEDIA
-  ? new DemoRelay(async () => (await db.query<{ slug: string }>("select slug from rooms order by name")).rows.map((r) => r.slug))
-  : new MediaMtx(cfg);
+const relay = cfg.DEMO_MEDIA ? new DemoRelay() : new LiveKit(cfg);
 const live = new LiveState(db, relay);
 live.start();
 

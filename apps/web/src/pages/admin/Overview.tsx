@@ -45,14 +45,14 @@ export function OverviewPage() {
       {ov.data && !ov.data.relayOk && (
         <Alert variant="destructive">
           <AlertTitle>The media relay is not answering</AlertTitle>
-          <AlertDescription>Senders cannot go live and phones cannot play until MediaMTX is reachable from the app.</AlertDescription>
+          <AlertDescription>Senders cannot go live and phones cannot play until the LiveKit server is reachable from the app.</AlertDescription>
         </Alert>
       )}
       <div className="grid grid-cols-2 gap-2 md:gap-3 lg:grid-cols-4">
         {ov.data ? (
           <>
             <Stat label="Live rooms" value={`${ov.data.liveRooms} / ${ov.data.rooms}`} icon={RadioIcon} />
-            <Stat label="Watching now" value={ov.data.viewers} icon={UsersIcon} hint={`${ov.data.sessions} active sessions`} />
+            <Stat label="Watching now" value={ov.data.viewers} icon={UsersIcon} />
             <Stat label="Senders online" value={`${ov.data.devicesOnline} / ${ov.data.devices}`} icon={CpuIcon} />
             <Stat
               label="Mode"

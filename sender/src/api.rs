@@ -49,15 +49,15 @@ pub struct DeviceConfig {
     pub update: Option<UpdatePolicy>,
 }
 
-/// Heartbeat: reports our version, returns the room, QR and update policy.
-pub fn device_config(agent: &ureq::Agent, cfg: &Config) -> Result<DeviceConfig> {
+/// Heartbeat: reports our version and health, returns the room, QR, live state and update policy.
+pub fn device_config(agent: &ureq::Agent, cfg: &Config, health: &serde_json::Value) -> Result<DeviceConfig> {
     let url = format!("{}/api/device/config", cfg.server());
     let mut res = agent
-        .get(&url)
+        .post(&url)
         .header("authorization", &format!("Bearer {}", cfg.device_token))
         .header("x-roomcast-sender-version", VERSION)
-        .call()
-        .with_context(|| format!("GET {url}"))?;
+        .send_json(health)
+        .with_context(|| format!("POST {url}"))?;
     res.body_mut().read_json::<DeviceConfig>().context("device config")
 }
 

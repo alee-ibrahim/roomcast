@@ -42,7 +42,7 @@ impl Capture {
         let _ = session.SetIsBorderRequired(false);
         // Do not wake us more often than the frame rate we encode at (Windows 11 24H2+; ignored before).
         let _ = session
-            .SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 10_000_000 / i64::from(fps.max(1)) });
+            .SetMinUpdateInterval(windows::Foundation::TimeSpan { duration: 10_000_000 / i64::from(fps.max(1)) });
 
         pool.FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
             let Some(pool) = pool.as_ref() else { return Ok(()) };

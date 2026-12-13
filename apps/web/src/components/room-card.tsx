@@ -7,9 +7,8 @@ import type { Room } from "@/lib/api";
 import { sourceLabel } from "@/lib/format";
 
 export function roomStatus(r: Room): { tone: "live" | "warn" | "off"; label: string } {
-  if (!r.open) return { tone: "off", label: "Closed" };
   const playing = r.sources[r.effectiveSource].online;
-  if (playing && r.effectiveSource !== r.liveSource) return { tone: "warn", label: "Failover" };
+  if (playing && r.liveSource !== "auto" && r.effectiveSource !== r.liveSource) return { tone: "warn", label: "Fallback" };
   if (playing) return { tone: "live", label: "Live" };
   return { tone: "off", label: "Offline" };
 }
@@ -25,7 +24,8 @@ export function RoomCard({ room }: { room: Room }) {
           </Link>
         </CardTitle>
         <CardDescription className="flex items-center gap-1 text-xs">
-          <UsersIcon className="size-3" /> {room.viewers} watching · showing {sourceLabel(room.effectiveSource).toLowerCase()}
+          <UsersIcon className="size-3" /> {room.viewers} watching · {sourceLabel(room.effectiveSource).toLowerCase()}
+          {room.liveSource === "auto" ? " (auto)" : ""}
         </CardDescription>
         <CardAction>
           <StatusBadge tone={st.tone}>{st.label}</StatusBadge>

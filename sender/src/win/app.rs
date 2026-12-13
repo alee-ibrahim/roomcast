@@ -158,21 +158,58 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
 
     // --- workers --------------------------------------------------------------------------------------------
     let shared = Shared::new();
+    let paused = Arc::new(AtomicBool::new(false));
     let remote = Arc::new(Mutex::new(Remote::default()));
     let staged: Arc<Mutex<Option<Staged>>> = Arc::new(Mutex::new(None));
     let check_now = Arc::new(AtomicBool::new(true));
     let cfg_shared: Arc<Mutex<Option<Config>>> = Arc::new(Mutex::new(cfg.clone()));
 
-    // Heartbeat: device config (room, QR, live state, update policy) every 10 s; clock sync every 10 min.
+    // Heartbeat every 10 s: reports health (status, CPU, GPU encode load, encode time, layers), gets the room,
+    // QR, live state and update policy. Clock sync every 10 min.
     {
-        let (remote, cfg_shared) = (remote.clone(), cfg_shared.clone());
+        let (remote, cfg_shared, shared, paused) = (remote.clone(), cfg_shared.clone(), shared.clone(), paused.clone());
         std::thread::Builder::new().name("heartbeat".into()).spawn(move || {
             let agent = api::agent();
+            let mut metrics = super::metrics::Metrics::new();
             let mut last_sync: Option<Instant> = None;
+            let mut last_frames = 0u64;
+            let mut last_at = Instant::now();
             loop {
                 let cfg = cfg_shared.lock().ok().and_then(|g| g.clone());
                 if let Some(cfg) = cfg {
-                    let r = api::device_config(&agent, &cfg);
+                    let frames = shared.frames.load(Ordering::Relaxed);
+                    let fps = (frames.saturating_sub(last_frames)) as f64 / last_at.elapsed().as_secs_f64().max(0.001);
+                    last_frames = frames;
+                    last_at = Instant::now();
+                    let status = if paused.load(Ordering::Relaxed) {
+                        "Paused".to_string()
+                    } else {
+                        shared.status.lock().map(|s| s.label()).unwrap_or_default()
+                    };
+                    let layers: Vec<serde_json::Value> = shared
+                        .layers
+                        .lock()
+                        .map(|l| {
+                            l.iter()
+                                .map(|x| serde_json::json!({ "rid": x.rid, "width": x.width, "height": x.height, "kbps": x.kbps }))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let changed_ago = shared.last_change.lock().ok().and_then(|t| *t).map(|t| t.elapsed().as_millis() as u64);
+                    let health = serde_json::json!({
+                        "status": status,
+                        "cpuPct": metrics.cpu_pct(),
+                        "gpuEncodePct": metrics.gpu_encode_pct(),
+                        "encodeMs": (shared.encode_us.load(Ordering::Relaxed) as f64 / 100.0).round() / 10.0,
+                        "fps": (fps * 10.0).round() / 10.0,
+                        "layers": layers,
+                        "encoder": shared.encoder.lock().ok().and_then(|e| e.clone()),
+                        "display": shared.display.lock().ok().and_then(|d| d.clone()),
+                        "displayActive": shared.started_ok.load(Ordering::Relaxed),
+                        "droppedFrames": shared.dropped.load(Ordering::Relaxed),
+                        "contentChangedAgoMs": changed_ago,
+                    });
+                    let r = api::device_config(&agent, &cfg, &health);
                     if let Ok(mut g) = remote.lock() {
                         match r {
                             Ok(d) => {
@@ -264,6 +301,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                         let _ = system::set_autostart(&exe, autostart_item.is_checked());
                     }
                 } else if id == *pause_item.id() {
+                    paused.store(pause_item.is_checked(), Ordering::Relaxed);
                     if pause_item.is_checked() {
                         stop_stream(stream.take());
                     } else if let Some(c) = &cfg {

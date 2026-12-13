@@ -31,3 +31,7 @@ export const ms = (v: number | null | undefined) => (typeof v === "number" ? `${
 export const pct = (v: number | null | undefined) => (typeof v === "number" ? `${v.toFixed(1)} %` : "–");
 export const kbps = (v: number | null | undefined) =>
   typeof v === "number" ? (v >= 1000 ? `${(v / 1000).toFixed(1)} Mbps` : `${Math.round(v)} kbps`) : "–";
+
+/** Simulcast layer the SFU sends a viewer: f/h/q -> readable. */
+export const layerLabel = (l: string | null | undefined) =>
+  l === "f" ? "High" : l === "h" ? "Medium" : l === "q" ? "Low" : "–";

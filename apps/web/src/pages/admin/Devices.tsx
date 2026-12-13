@@ -12,6 +12,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api, type Device } from "@/lib/api";
 import { sourceLabel, timeAgo } from "@/lib/format";
 
+/** "GPU 6 % · CPU 2 % · 5 ms" from the sender's heartbeat. */
+const load = (d: Device) => {
+  const st = d.stats;
+  if (!st || !isOnline(d)) return "–";
+  const parts = [
+    typeof st.gpuEncodePct === "number" ? `GPU ${Math.round(st.gpuEncodePct)} %` : null,
+    typeof st.cpuPct === "number" ? `CPU ${st.cpuPct.toFixed(1)} %` : null,
+    typeof st.encodeMs === "number" ? `${st.encodeMs.toFixed(1)} ms` : null,
+  ].filter(Boolean);
+  return parts.join(" · ") || "–";
+};
+
 const isOnline = (d: Device) => !d.revokedAt && d.lastSeenAt !== null && Date.now() - new Date(d.lastSeenAt).getTime() < 120_000;
 
 function State({ d }: { d: Device }) {
@@ -58,7 +70,9 @@ export function DevicesPage() {
                     <State d={d} />
                   </CardContent>
                   <CardContent className="flex items-center justify-between gap-2 px-3">
-                    <span className="text-xs text-muted-foreground">{d.version ? `v${d.version}` : "version unknown"}</span>
+                    <span className="min-w-0 truncate text-xs text-muted-foreground">
+                      {d.version ? `v${d.version}` : "version unknown"} · {load(d)}
+                    </span>
                     <UpdatePolicySelect device={d} className="w-44" />
                   </CardContent>
                 </Card>
@@ -72,7 +86,8 @@ export function DevicesPage() {
                   <TableHead className="pl-4">Sender</TableHead>
                   <TableHead>Room</TableHead>
                   <TableHead className="hidden lg:table-cell">Machine</TableHead>
-                  <TableHead>Last seen</TableHead>
+                  <TableHead className="hidden lg:table-cell">Last seen</TableHead>
+                  <TableHead>Load</TableHead>
                   <TableHead className="hidden xl:table-cell">Address</TableHead>
                   <TableHead>Version</TableHead>
                   <TableHead>Updates</TableHead>
@@ -93,7 +108,8 @@ export function DevicesPage() {
                       </Link>
                     </TableCell>
                     <TableCell className="hidden lg:table-cell">{sourceLabel(d.source)}</TableCell>
-                    <TableCell className="text-muted-foreground">{timeAgo(d.lastSeenAt)}</TableCell>
+                    <TableCell className="hidden text-muted-foreground lg:table-cell">{timeAgo(d.lastSeenAt)}</TableCell>
+                    <TableCell className="text-xs whitespace-nowrap tabular-nums">{load(d)}</TableCell>
                     <TableCell className="hidden font-mono text-xs text-muted-foreground xl:table-cell">{d.lastIp ?? "–"}</TableCell>
                     <TableCell className="font-mono text-xs">{d.version ?? "–"}</TableCell>
                     <TableCell>

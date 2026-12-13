@@ -62,7 +62,7 @@ export function qrSecondsLeft(nowMs: number, windowSeconds: number): number {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Signed JWTs (HS256): admin session, viewer session, internal media token
+// Signed JWTs (HS256): admin session, viewer session, OIDC state
 // ---------------------------------------------------------------------------------------------------------------
 
 export interface AdminClaims {
@@ -77,25 +77,14 @@ export interface ViewerClaims {
   epoch: number;
 }
 
-export interface MediaClaims {
-  act: "publish" | "read";
-  path: string;
-  /** viewer session id (read) or device id (publish) */
-  ref: string;
-  /** unix seconds when the relay must close the session */
-  until: number;
-}
-
 export class Signer {
   readonly #admin: Uint8Array;
   readonly #viewer: Uint8Array;
-  readonly #media: Uint8Array;
   readonly #state: Uint8Array;
 
   constructor(secret: string) {
     this.#admin = deriveKey(secret, "admin");
     this.#viewer = deriveKey(secret, "viewer");
-    this.#media = deriveKey(secret, "media");
     this.#state = deriveKey(secret, "oidc-state");
   }
 
@@ -129,12 +118,6 @@ export class Signer {
   }
   verifyViewer(t: string | undefined) {
     return this.#verify<ViewerClaims>(t, this.#viewer, "viewer");
-  }
-  signMedia(c: MediaClaims) {
-    return this.#sign({ ...c }, this.#media, "mediamtx", 60);
-  }
-  verifyMedia(t: string | undefined) {
-    return this.#verify<MediaClaims>(t, this.#media, "mediamtx");
   }
   signState(c: Record<string, string>) {
     return this.#sign(c, this.#state, "oidc-state", 600);

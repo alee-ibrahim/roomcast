@@ -47,9 +47,8 @@ describe("Signer", () => {
     const v = await signer.signViewer({ sid: "s", room: "r", epoch: 3 }, 60);
     expect((await signer.verifyViewer(v))?.epoch).toBe(3);
     expect(await signer.verifyAdmin(v)).toBeNull();
-    expect(await signer.verifyMedia(v)).toBeNull();
-    const m = await signer.signMedia({ act: "read", path: "hall/pc", ref: "s", until: 1 });
-    expect((await signer.verifyMedia(m))?.path).toBe("hall/pc");
+    const st = await signer.signState({ state: "x" });
+    expect(await signer.verifyViewer(st)).toBeNull();
   });
 
   it("rejects tokens from another secret", async () => {

@@ -26,21 +26,22 @@ services:
       DATABASE_URL: postgres://roomcast:roomcast@127.0.0.1:5432/roomcast
       PUBLIC_URL: http://127.0.0.1:8080
       SESSION_SECRET: ci-session-secret-ci-session-secret-0123
-      MEDIAMTX_URL: http://127.0.0.1:8889
-      MEDIAMTX_API_URL: http://127.0.0.1:9997
-      MEDIAMTX_API_PASSWORD: ci-api-password-0123
-      MEDIAMTX_HOOK_KEY: ci-hook-key-0123456
+      LIVEKIT_URL: http://127.0.0.1:7880
+      LIVEKIT_PUBLIC_URL: ws://127.0.0.1:7880
+      LIVEKIT_API_KEY: ci-key
+      LIVEKIT_API_SECRET: ci-livekit-secret-0123456789-abcdefghij
       ADMIN_EMAIL: admin@example.org
       ADMIN_PASSWORD: ci-admin-password
       ROOMCAST_MODE: local
       TRUST_PROXY: "false"
       SEED_DEVICE_TOKEN: ${SEED_DEVICE_TOKEN}
 
-  mediamtx:
-    image: bluenviron/mediamtx:1.22.1
+  livekit:
+    image: livekit/livekit-server:v1.14.0
     network_mode: host
+    command: ["--config", "/etc/livekit.yaml"]
     environment:
-      MTX_AUTHHTTPADDRESS: http://127.0.0.1:8080/internal/mediamtx/auth?key=ci-hook-key-0123456
-      MTX_WEBRTCIPSFROMINTERFACES: "yes"
+      LIVEKIT_KEYS: "ci-key: ci-livekit-secret-0123456789-abcdefghij"
+      NODE_IP: 127.0.0.1
     volumes:
-      - ../../deploy/mediamtx.yml:/mediamtx.yml:ro
+      - ../../deploy/livekit.yaml:/etc/livekit.yaml:ro

@@ -32,25 +32,40 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   return body as T;
 }
 
+export type SourceMode = "auto" | Source;
+
 export interface SourceState {
   online: boolean;
-  viewers: number;
+  layers: number;
 }
 
 export interface Room {
   id: string;
   slug: string;
   name: string;
-  liveSource: Source;
+  liveSource: SourceMode;
   effectiveSource: Source;
-  failover: boolean;
-  open: boolean;
+  reason: string | null;
+  autoIdleMinutes: number;
   epoch: number;
-  sessionStartedAt: string;
+  lastActiveAt: string | null;
   overlayEnabled: boolean;
   hasDisplayKey: boolean;
   sources: Record<Source, SourceState>;
   viewers: number;
+}
+
+export interface SenderStats {
+  status?: string;
+  cpuPct?: number | null;
+  gpuEncodePct?: number | null;
+  encodeMs?: number | null;
+  fps?: number | null;
+  layers?: { rid: string; width: number; height: number; kbps: number }[];
+  encoder?: string | null;
+  display?: string | null;
+  displayActive?: boolean;
+  droppedFrames?: number | null;
 }
 
 export interface Device {
@@ -69,6 +84,9 @@ export interface Device {
   updateChannel: "stable" | "beta";
   updateHold: boolean;
   updatePin: string | null;
+  stats: SenderStats | null;
+  statsAt: string | null;
+  contentChangedAt: string | null;
 }
 
 export interface ViewerStats {
@@ -84,27 +102,27 @@ export interface ViewerStats {
   width?: number | null;
   height?: number | null;
   codec?: string | null;
+  layer?: string | null;
   source?: string | null;
 }
 
-export interface ViewerSession {
+export interface Viewer {
   id: string;
   roomId: string;
   roomSlug?: string;
   roomName?: string;
-  createdAt: string;
-  expiresAt: string;
-  lastSeenAt: string | null;
+  sessionId: string | null;
   ip: string | null;
   userAgent: string | null;
-  stats: ViewerStats | null;
-  statsAt: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  stats: ViewerStats;
 }
 
 export interface RoomDetail extends Room {
   qr: { url: string; rotating: boolean; expiresIn: number | null };
   devices: Device[];
-  sessions: ViewerSession[];
+  viewerList: Viewer[];
   stats: {
     reporting: number;
     latencyAvgMs: number | null;
@@ -114,6 +132,7 @@ export interface RoomDetail extends Room {
     kbpsAvg: number | null;
     fpsAvg: number | null;
     reconnects: number;
+    layers: Record<string, number>;
   };
 }
 
@@ -124,7 +143,6 @@ export interface Overview {
   rooms: number;
   liveRooms: number;
   viewers: number;
-  sessions: number;
   devices: number;
   devicesOnline: number;
 }
@@ -134,6 +152,7 @@ export interface AuthConfig {
   oidc: boolean;
   oidcLabel: string;
   mode: "local" | "cloud";
+  qrRotation: boolean;
 }
 
 export interface Me {

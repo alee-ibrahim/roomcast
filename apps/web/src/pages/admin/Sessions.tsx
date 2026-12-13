@@ -11,33 +11,34 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { api, type ViewerSession } from "@/lib/api";
-import { deviceKind, kbps, ms, pct, timeAgo, timeLeft } from "@/lib/format";
+import { api, type Viewer } from "@/lib/api";
+import { deviceKind, kbps, layerLabel, ms, pct, timeAgo } from "@/lib/format";
 
+/** Everyone watching right now (viewers that reported playback stats in the last 30 s). */
 export function SessionsPage() {
   const qc = useQueryClient();
-  const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api<ViewerSession[]>("/api/admin/sessions"), refetchInterval: 5000 });
+  const viewers = useQuery({ queryKey: ["viewers"], queryFn: () => api<Viewer[]>("/api/admin/viewers"), refetchInterval: 5000 });
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
-  const list = sessions.data ?? [];
-  const revoke = (s: ViewerSession) =>
+  const list = viewers.data ?? [];
+  const revoke = (v: Viewer) =>
     setConfirm({
-      title: "Remove this viewer?",
-      description: "Their stream stops now; they can rejoin only by scanning the QR code again.",
-      action: "Remove",
+      title: "Disconnect this viewer?",
+      description: "Their stream stops now.",
+      action: "Disconnect",
       destructive: true,
       onConfirm: () =>
-        void api(`/api/admin/sessions/${s.id}`, { method: "DELETE" })
+        void api(`/api/admin/viewers/${v.id}`, { method: "DELETE" })
           .then(() => {
-            toast.success("Viewer removed");
-            void qc.invalidateQueries({ queryKey: ["sessions"] });
+            toast.success("Viewer disconnected");
+            void qc.invalidateQueries({ queryKey: ["viewers"] });
           })
-          .catch(() => toast.error("Could not remove the viewer")),
+          .catch(() => toast.error("Could not disconnect the viewer")),
     });
 
   return (
     <AdminShell>
-      <PageHeader title="Viewers" description="Active viewer sessions in every room, with their latest playback stats." />
-      {sessions.isPending ? (
+      <PageHeader title="Viewers" description="Phones watching right now, with the quality and delay each one gets." />
+      {viewers.isPending ? (
         <Skeleton className="h-64" />
       ) : !list.length ? (
         <Empty className="border">
@@ -46,27 +47,25 @@ export function SessionsPage() {
               <UsersIcon />
             </EmptyMedia>
             <EmptyTitle>Nobody is watching</EmptyTitle>
-            <EmptyDescription>Viewers appear here after they scan a room's QR code.</EmptyDescription>
+            <EmptyDescription>Viewers appear here while they have a room open.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
         <>
           <div className="flex flex-col gap-2 md:hidden">
-            {list.map((s) => (
-              <Card key={s.id} size="sm" className="py-3">
+            {list.map((v) => (
+              <Card key={v.id} size="sm" className="py-3">
                 <CardContent className="flex items-start gap-2 px-3">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">
-                      {deviceKind(s.userAgent)} · <span className="font-normal">{s.roomName}</span>
+                      {deviceKind(v.userAgent)} · <span className="font-normal">{v.roomName}</span>
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Latency {ms(s.stats?.latencyMs)} · loss {pct(s.stats?.lossPct)} · {kbps(s.stats?.kbps)}
+                      {layerLabel(v.stats.layer)} · latency {ms(v.stats.latencyMs)} · loss {pct(v.stats.lossPct)} · {kbps(v.stats.kbps)}
                     </p>
-                    <p className="text-xs text-muted-foreground">
-                      Joined {timeAgo(s.createdAt)} · ends in {timeLeft(s.expiresAt)}
-                    </p>
+                    <p className="text-xs text-muted-foreground">Watching since {timeAgo(v.firstSeenAt)}</p>
                   </div>
-                  <Button variant="ghost" size="icon-sm" aria-label="Remove viewer" onClick={() => revoke(s)}>
+                  <Button variant="ghost" size="icon-sm" aria-label="Disconnect viewer" onClick={() => revoke(v)}>
                     <XIcon />
                   </Button>
                 </CardContent>
@@ -79,33 +78,33 @@ export function SessionsPage() {
                 <TableRow>
                   <TableHead className="pl-4">Viewer</TableHead>
                   <TableHead>Room</TableHead>
+                  <TableHead>Quality</TableHead>
                   <TableHead className="text-right">Latency</TableHead>
                   <TableHead className="text-right">Loss</TableHead>
                   <TableHead className="text-right">Bitrate</TableHead>
-                  <TableHead>Joined</TableHead>
-                  <TableHead>Ends in</TableHead>
+                  <TableHead className="hidden lg:table-cell">Since</TableHead>
                   <TableHead className="w-12 pr-4" />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {list.map((s) => (
-                  <TableRow key={s.id}>
+                {list.map((v) => (
+                  <TableRow key={v.id}>
                     <TableCell className="pl-4">
-                      <span className="font-medium">{deviceKind(s.userAgent)}</span>
-                      <span className="ml-1.5 font-mono text-xs text-muted-foreground">{s.ip}</span>
+                      <span className="font-medium">{deviceKind(v.userAgent)}</span>
+                      <span className="ml-1.5 font-mono text-xs text-muted-foreground">{v.ip}</span>
                     </TableCell>
                     <TableCell>
-                      <Link to={`/admin/rooms/${s.roomId}`} className="hover:underline">
-                        {s.roomName}
+                      <Link to={`/admin/rooms/${v.roomId}`} className="hover:underline">
+                        {v.roomName}
                       </Link>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{ms(s.stats?.latencyMs)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{pct(s.stats?.lossPct)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{kbps(s.stats?.kbps)}</TableCell>
-                    <TableCell className="text-muted-foreground">{timeAgo(s.createdAt)}</TableCell>
-                    <TableCell className="text-muted-foreground">{timeLeft(s.expiresAt)}</TableCell>
+                    <TableCell>{layerLabel(v.stats.layer)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{ms(v.stats.latencyMs)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{pct(v.stats.lossPct)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{kbps(v.stats.kbps)}</TableCell>
+                    <TableCell className="hidden text-muted-foreground lg:table-cell">{timeAgo(v.firstSeenAt)}</TableCell>
                     <TableCell className="pr-4">
-                      <Button variant="ghost" size="icon-sm" aria-label="Remove viewer" onClick={() => revoke(s)}>
+                      <Button variant="ghost" size="icon-sm" aria-label="Disconnect viewer" onClick={() => revoke(v)}>
                         <XIcon />
                       </Button>
                     </TableCell>

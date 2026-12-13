@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import type { LiveState } from "./live.ts";
-import type { Relay } from "./mediamtx.ts";
+import type { Relay } from "./livekit.ts";
 import type { AdminClaims, Signer } from "./tokens.ts";
 
 export interface Deps {

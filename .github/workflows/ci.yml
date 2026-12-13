@@ -68,8 +68,8 @@ jobs:
       DATABASE_URL: postgres://roomcast:roomcast@127.0.0.1:5432/roomcast
       PUBLIC_URL: http://localhost:8080
       SESSION_SECRET: screenshots-session-secret-0123456789
-      MEDIAMTX_API_PASSWORD: screenshots-api-pass
-      MEDIAMTX_HOOK_KEY: screenshots-hook-key
+      LIVEKIT_API_KEY: screenshots
+      LIVEKIT_API_SECRET: screenshots-livekit-secret-0123456789
       ADMIN_EMAIL: admin@example.org
       ADMIN_PASSWORD: screenshots-password
       SEED_DISPLAY_KEY: display-key-for-screenshots
