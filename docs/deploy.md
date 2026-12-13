@@ -8,7 +8,15 @@ routes `/lk/*` to LiveKit's WebSocket signalling). `ROOMCAST_MODE` picks default
 Phones on the venue Wi-Fi and the room machines talk to a small box on the LAN. No internet, no port forwarding,
 no access gate: anyone on the venue network who opens a machine's link watches it. One central server serves all rooms; see PLAN.md §5 for sizing and a standby box.
 
-1. A machine with Docker (2–4 cores, 4 GB RAM), fixed LAN IP, e.g. `192.168.10.20`.
+> **LiveKit needs real UDP.** Run the stack on a **Linux** host (bare metal or a VM with a bridged NIC). Do not run
+> the LiveKit container behind **Docker Desktop** port forwarding on Windows or macOS: Docker Desktop relays UDP
+> into its VM and drops packets under load (measured: ~15 % loss on a 1 ms LAN path, so phones froze after the first
+> frames). If the server has to be a Windows or macOS machine, run LiveKit natively (the official
+> `livekit-server` binary for Windows/macOS with `--config deploy/livekit.yaml`, `LIVEKIT_KEYS` and `NODE_IP` in its
+> environment), keep the other containers in Docker, and point the app (`LIVEKIT_URL`) and Caddy's `/lk` route at
+> `host.docker.internal:7880`. Docker's host networking also works where it binds to the real NIC (Linux).
+
+1. A machine with Docker (2–4 cores, 4 GB RAM), fixed LAN IP, e.g. `192.168.10.20`. Linux preferred, see above.
 2. `deploy/compose/.env` from `.env.example`: `ROOMCAST_MODE=local`, `MEDIA_HOST=192.168.10.20`,
    `DOMAIN=cast.example.org` (or any name your LAN DNS resolves to the box), secrets, admin login.
 3. HTTPS:
