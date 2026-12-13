@@ -23,6 +23,7 @@ export const isOnline = (m: Machine) =>
 export function machineState(m: Machine): { tone: "live" | "warn" | "off" | "bad"; label: string } {
   if (m.revokedAt) return { tone: "off", label: "Revoked" };
   if (!isOnline(m)) return { tone: "off", label: "Offline" };
+  if (m.channel.takeover && m.channel.source && m.channel.source !== m.code) return { tone: "warn", label: "Taken over" };
   if (m.live) return { tone: "live", label: "Live" };
   if (m.stats?.status?.startsWith("Retrying")) return { tone: "bad", label: "Problem" };
   return { tone: "warn", label: "Idle" };
@@ -37,6 +38,13 @@ export function load(m: Machine) {
     typeof st.cpuPct === "number" ? `CPU ${st.cpuPct.toFixed(1)} %` : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
+}
+
+/** "64 watching (on /s/hall-pc)" for a machine shown in a taken-over channel, else its own channel's count. */
+export function watchingText(m: Machine) {
+  if (m.channel.takeover && m.channel.source && m.channel.source !== m.code) return `${m.channel.viewers} watching ${m.channel.source} here`;
+  if (m.live && m.publishIntoCode) return `${m.watching} watching (on /s/${m.publishIntoCode})`;
+  return `${m.channel.viewers} watching`;
 }
 
 export function copy(text: string, what: string) {
@@ -158,8 +166,7 @@ export function MachineCard({ m }: { m: Machine }) {
       <CardContent className="flex flex-col gap-1.5 px-3 text-xs text-muted-foreground">
         <p className="flex items-center gap-1.5">
           <UsersIcon className="size-3.5" />
-          {m.channel.viewers} watching
-          {m.channel.takeover && m.channel.source ? ` · showing ${m.channel.source}` : ""}
+          {watchingText(m)}
         </p>
         {m.publishIntoCode && (
           <p className="flex items-center gap-1.5">
@@ -191,13 +198,13 @@ export function MachinesPage() {
         }
       />
       {machines.isPending ? (
-        <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }, (_, i) => (
             <Skeleton key={i} className="h-32" />
           ))}
         </div>
       ) : machines.data?.length ? (
-        <div className="grid gap-2 md:grid-cols-2 md:gap-3 xl:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-1 md:gap-3 lg:grid-cols-2 xl:grid-cols-3">
           {machines.data.map((m) => (
             <MachineCard key={m.id} m={m} />
           ))}

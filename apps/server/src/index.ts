@@ -23,6 +23,16 @@ const relay = cfg.DEMO_MEDIA
   : new LiveKit(cfg);
 const live = new LiveState(db, relay);
 live.start();
+if (cfg.DEMO_MEDIA) {
+  // Demo data has no real tray apps or phones: keep the seeded ones looking connected.
+  const touch = () =>
+    void Promise.all([
+      db.query("update machines set last_seen_at = now(), stats_at = now() where revoked_at is null and stats->>'status' <> 'Offline'"),
+      db.query("update viewer_stats set last_seen_at = now()"),
+    ]).catch(() => undefined);
+  touch();
+  setInterval(touch, 5000).unref();
+}
 
 const app = createApp({ cfg, db, relay, live, signer: new Signer(cfg.SESSION_SECRET) });
 

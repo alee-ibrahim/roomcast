@@ -70,13 +70,13 @@ export function OverviewPage() {
         </Button>
       </div>
       {machines.isPending ? (
-        <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 3 }, (_, i) => (
             <Skeleton key={i} className="h-32" />
           ))}
         </div>
       ) : live.length ? (
-        <div className="grid gap-2 md:grid-cols-2 md:gap-3 xl:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-1 md:gap-3 lg:grid-cols-2 xl:grid-cols-3">
           {live.map((m) => (
             <MachineCard key={m.id} m={m} />
           ))}

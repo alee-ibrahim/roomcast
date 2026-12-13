@@ -52,7 +52,7 @@ for (const w of WIDTHS) {
     await shot(page, "04-machines", w);
     await page.getByRole("button", { name: "Add machine" }).first().click();
     await page.getByRole("dialog").waitFor({ timeout: 20_000 });
-    await page.getByLabel("Name").fill("Library laptop");
+    await page.getByLabel("Name").fill(`Library laptop ${w}`);
     await page.screenshot({ path: `${OUT}/05-machines-add-dialog-${w}.png` });
     await page.getByRole("button", { name: "Add machine" }).last().click();
     await page.getByText("Machine added").waitFor({ timeout: 20_000 });
@@ -63,16 +63,17 @@ for (const w of WIDTHS) {
     await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
     await shot(page, "07-machine-detail-pc", w);
-    await page.getByRole("button", { name: "Display link" }).click();
-    await page.getByText("Entrance display link").waitFor({ timeout: 20_000 });
-    await page.screenshot({ path: `${OUT}/08-machine-display-link-${w}.png` });
-    await page.getByRole("button", { name: "Done" }).click();
 
     await page.goto("/admin/machines");
     await page.getByRole("link", { name: "Main Hall laptop" }).first().click();
     await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
     await shot(page, "09-machine-detail-laptop-takeover", w);
+    // (the display link of hall-pc is seeded for the public display page; rotate the laptop's instead)
+    await page.getByRole("button", { name: "Display link" }).click();
+    await page.getByText("Entrance display link").waitFor({ timeout: 20_000 });
+    await page.screenshot({ path: `${OUT}/08-machine-display-link-${w}.png` });
+    await page.getByRole("button", { name: "Done" }).click();
 
     await page.goto("/admin/viewers");
     await page.waitForTimeout(800);

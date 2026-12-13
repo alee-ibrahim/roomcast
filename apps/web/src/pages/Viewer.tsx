@@ -387,7 +387,7 @@ export function ViewerPage() {
 
       {diag && !showMessage && (
         <div
-          className="absolute top-[max(4rem,calc(env(safe-area-inset-top)+3.5rem))] left-3 w-56 rounded-lg bg-black/75 p-3 font-mono text-[11px] leading-5 text-white shadow-lg backdrop-blur"
+          className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 w-56 rounded-lg bg-black/75 p-3 font-mono text-[11px] leading-5 text-white shadow-lg backdrop-blur"
           onClick={(e) => e.stopPropagation()}
         >
           <p className="mb-1 flex items-center gap-1.5 font-sans text-xs font-semibold">

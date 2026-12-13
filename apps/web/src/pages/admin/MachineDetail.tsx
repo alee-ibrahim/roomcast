@@ -18,7 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { UpdatePolicySelect } from "@/components/update-policy";
 import { api, type Machine, type MachineDetail, type Viewer } from "@/lib/api";
 import { deviceKind, kbps, layerLabel, ms, pct, timeAgo } from "@/lib/format";
-import { copy, isOnline, machineState } from "./Machines";
+import { copy, isOnline, machineState, watchingText } from "./Machines";
 
 function Tile({ label, value }: { label: string; value: string }) {
   return (
@@ -154,7 +154,7 @@ export function MachineDetailPage() {
             {m.name} <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
           </span>
         }
-        description={`/s/${m.code} · ${m.channel.viewers} watching${m.channel.takeover && m.channel.source ? ` · showing ${m.channel.source}` : ""}`}
+        description={`/s/${m.code} · ${watchingText(m)}`}
         actions={
           <>
             <Button variant="outline" nativeButton={false} render={<a href={`/s/${m.code}?diag=1`} target="_blank" rel="noreferrer" />}>
@@ -205,7 +205,7 @@ export function MachineDetailPage() {
                   <NativeSelectOption value="">Own link only</NativeSelectOption>
                   {targets.map((t) => (
                     <NativeSelectOption key={t.id} value={t.id}>
-                      Also take over /s/{t.code} ({t.name}) while sharing
+                      Take over /s/{t.code} ({t.name})
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
@@ -229,7 +229,7 @@ export function MachineDetailPage() {
             <CardHeader>
               <CardTitle>Viewers</CardTitle>
               <CardDescription>
-                {m.channel.viewers} connected · quality{" "}
+                {m.channel.viewers} on this link · quality{" "}
                 {Object.entries(m.viewerStats.layers).map(([l, n]) => `${layerLabel(l)} ${n}`).join(", ") || "–"}
               </CardDescription>
             </CardHeader>
@@ -299,7 +299,7 @@ export function MachineDetailPage() {
               <Row k="GPU video encode" v={typeof m.stats?.gpuEncodePct === "number" ? `${m.stats.gpuEncodePct} %` : "–"} />
               <Row k="CPU" v={typeof m.stats?.cpuPct === "number" ? `${m.stats.cpuPct} %` : "–"} />
               <Row k="Encode time" v={ms(m.stats?.encodeMs)} />
-              <Row k="Layers" v={m.stats?.layers?.map((l) => `${l.height}p`).join(" · ") || "–"} />
+              <Row k="Layers" v={m.stats?.layers?.map((l) => `${Math.min(l.width, l.height)}p`).join(" · ") || "–"} />
               <Row k="Encoder" v={m.stats?.encoder ?? "–"} />
               <Row k="Version" v={m.version ? `v${m.version}` : "–"} />
               <div className="flex items-center justify-between gap-3 py-1.5 text-sm">
