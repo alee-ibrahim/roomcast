@@ -1,5 +1,6 @@
 //! Hardware H.264 through Media Foundation: the GPU vendor's encoder MFT (NVENC, Quick Sync, AMF), fed with
-//! D3D11 NV12 textures through an IMFDXGIDeviceManager. Low-latency CBR, no B-frames, keyframes on demand.
+//! D3D11 NV12 textures through an IMFDXGIDeviceManager. Low-latency CBR, no B-frames, keyframes on demand, tuned
+//! for screen content. Resolution never changes under congestion: frames are dropped instead (see whip::FrameSink).
 
 use super::gpu::Gpu;
 use crate::h264;
@@ -35,6 +36,12 @@ pub struct Encoded {
     pub time: i64,
     pub keyframe: bool,
 }
+
+/// CODECAPI_AVScenarioInfo (codecapi.h): tells the vendor MFT what it encodes.
+const AV_SCENARIO_INFO: GUID = GUID::from_u128(0xb28a6e64_3ff9_446a_8a4b_0d7a53413236);
+/// eAVScenarioInfo_DisplayRemoting: screen content. NVENC, Quick Sync and AMF tune for sharp text and static areas
+/// (keeping detail rather than smoothing); encoders that do not know it ignore it.
+const SCENARIO_DISPLAY_REMOTING: u32 = 1;
 
 fn set_codec(codec: &ICodecAPI, key: &GUID, value: VARIANT) {
     // Not every encoder supports every knob; a refusal is not fatal.
@@ -159,6 +166,7 @@ impl Encoder {
                 set_codec(c, &CODECAPI_AVLowLatencyMode, VARIANT::from(true));
                 set_codec(c, &CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * 2));
                 set_codec(c, &CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
+                set_codec(c, &AV_SCENARIO_INFO, VARIANT::from(SCENARIO_DISPLAY_REMOTING));
             }
 
             // Output type first (encoders want it before the input type). Baseline profile when available.

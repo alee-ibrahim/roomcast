@@ -32,6 +32,6 @@ export const pct = (v: number | null | undefined) => (typeof v === "number" ? `$
 export const kbps = (v: number | null | undefined) =>
   typeof v === "number" ? (v >= 1000 ? `${(v / 1000).toFixed(1)} Mbps` : `${Math.round(v)} kbps`) : "–";
 
-/** Simulcast layer the SFU sends a viewer: f/h/q -> readable. */
+/** Simulcast layer the SFU sends a viewer: f (full, up to 1080p) / h (720p). */
 export const layerLabel = (l: string | null | undefined) =>
-  l === "f" ? "High" : l === "h" ? "Medium" : l === "q" ? "Low" : "–";
+  l === "f" ? "1080p" : l === "h" ? "720p" : "–";

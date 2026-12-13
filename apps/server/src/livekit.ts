@@ -179,7 +179,7 @@ export class DemoRelay implements Relay {
     for (const m of await this.live()) {
       const room = lkRoom(m.home);
       const p: LkRoomPresence = out.get(room) ?? { publishers: [], viewers: new Map<string, number>() };
-      p.publishers.push({ code: m.code, layers: 3, joinedAt: m.home === m.code ? 1 : 2 });
+      p.publishers.push({ code: m.code, layers: 2, joinedAt: m.home === m.code ? 1 : 2 });
       p.viewers.set(m.home, (p.viewers.get(m.home) ?? 0) + m.viewers);
       out.set(room, p);
     }

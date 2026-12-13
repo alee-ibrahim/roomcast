@@ -1,5 +1,5 @@
 //! WHIP publisher on str0m (sans-IO WebRTC): one UDP socket, one send-only H.264 track with simulcast layers
-//! (rids q/h/f as LiveKit expects: quarter, half, full).
+//! (rids h/f: 720p and full; LiveKit maps two layers to low/high).
 
 use crate::api::VERSION;
 use anyhow::{Context, Result, anyhow, bail};
@@ -104,7 +104,7 @@ fn local_ip_towards(server_url: &str) -> Result<IpAddr> {
     Ok(probe.local_addr()?.ip())
 }
 
-/// Starts a WHIP session; `rids` are the simulcast layers, lowest first (e.g. ["q", "h", "f"]), or one entry for
+/// Starts a WHIP session; `rids` are the simulcast layers, lowest first (e.g. ["h", "f"]), or one entry for
 /// no simulcast. Returns once the SDP exchange is done (ICE/DTLS continue in the thread).
 pub fn publish(
     agent: &ureq::Agent,

@@ -6,7 +6,8 @@ import { type Browser, type BrowserContext, type Page, test } from "@playwright/
  * Synthetic publisher -> roomcast app (WHIP) -> LiveKit -> viewers, on one machine (one clock).
  *
  * - Publisher: a Chromium page draws the measurement barcode of Date.now() on a 1080x1920 canvas at 30 fps and
- *   publishes it with WHIP as 3-layer simulcast (q 360p, h 720p, f 1080p), like the Windows sender.
+ *   publishes it with WHIP as 2-layer simulcast (h 720p, f 1080p), like the Windows sender, with screen-content
+ *   settings (contentHint "text", degradationPreference "maintain-resolution").
  * - Measuring viewers: real viewer pages (/r/<room>?diag=1) that decode the barcode from rendered frames.
  * - Load viewers: LiveKit's own load tester (`lk perf load-test`, pion subscribers, no decoding).
  * - Network impairment: tc netem on the loopback interface (all traffic goes over lo with host networking).
@@ -104,14 +105,23 @@ async function startPublisher(browser: Browser): Promise<{ ctx: BrowserContext; 
       draw();
       const stream = canvas.captureStream(30);
       const pc = new RTCPeerConnection();
-      const tr = pc.addTransceiver(stream.getVideoTracks()[0]!, {
+      const video = stream.getVideoTracks()[0]!;
+      video.contentHint = "text"; // screen content: sharp text over smooth motion
+      const tr = pc.addTransceiver(video, {
         direction: "sendonly",
         sendEncodings: [
-          { rid: "q", scaleResolutionDownBy: 3, maxBitrate: 400_000, maxFramerate: 30 },
-          { rid: "h", scaleResolutionDownBy: 1.5, maxBitrate: 1_500_000, maxFramerate: 30 },
+          { rid: "h", scaleResolutionDownBy: 1.5, maxBitrate: 1_200_000, maxFramerate: 30 },
           { rid: "f", maxBitrate: 3_000_000, maxFramerate: 30 },
         ],
       });
+      // Under congestion keep the resolution and drop frames instead (what the Windows sender does).
+      try {
+        const params = tr.sender.getParameters() as RTCRtpSendParameters & { degradationPreference?: string };
+        params.degradationPreference = "maintain-resolution";
+        await tr.sender.setParameters(params);
+      } catch {
+        // older engines: the default (balanced) still works
+      }
       const caps = RTCRtpSender.getCapabilities("video")?.codecs ?? [];
       const h264 = caps.filter((c) => c.mimeType === "video/H264" && /packetization-mode=1/.test(c.sdpFmtpLine ?? ""));
       const vp8 = caps.filter((c) => c.mimeType === "video/VP8");
@@ -266,7 +276,7 @@ test("latency and load", async ({ browser }) => {
   const md = [
     `# roomcast latency report`,
     ``,
-    `Publisher: headless Chromium canvas 1080x1920 @ 30 fps, ${pub.codec}, simulcast q/h/f (0.4/1.5/3 Mbps) → WHIP → LiveKit → viewers. ${MEASURE_S} s per scenario.`,
+    `Publisher: headless Chromium canvas 1080x1920 @ 30 fps, ${pub.codec}, simulcast h/f (1.2/3 Mbps, maintain-resolution) → WHIP → LiveKit → viewers. ${MEASURE_S} s per scenario.`,
     `Latency = glass-to-glass estimate from the decoded barcode (render time − draw time), same machine clock, ms. Load viewers: \`lk perf load-test\` (logs: load-<scenario>.log).`,
     ``,
     `| scenario | viewers | p50 | p95 | max | startup p50 | fps (3 viewers) | layer (3 viewers) | freezes | reconnects |`,

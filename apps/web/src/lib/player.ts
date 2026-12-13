@@ -11,7 +11,8 @@ import {
 /**
  * Plays one source of a LiveKit room into two stacked <video> elements. Switching source subscribes the new
  * source into the hidden element, swaps on its first frame, then drops the old one: no black gap.
- * adaptiveStream lets the SFU pick the simulcast layer per viewer from bandwidth and the element's size.
+ * adaptiveStream lets the SFU pick the simulcast layer per viewer from bandwidth and the element's size, measured in
+ * device pixels so phones get the full layer (screen text stays sharp; 720p only when bandwidth requires it).
  */
 export class RoomPlayer {
   readonly room: Room;
@@ -27,7 +28,7 @@ export class RoomPlayer {
   constructor(videos: [HTMLVideoElement, HTMLVideoElement], onChange: () => void) {
     this.#videos = videos;
     this.#onChange = onChange;
-    this.room = new Room({ adaptiveStream: true, dynacast: false, disconnectOnPageLeave: true });
+    this.room = new Room({ adaptiveStream: { pixelDensity: "screen" }, dynacast: false, disconnectOnPageLeave: true });
     const kick = () => void this.#ensure();
     this.room
       .on(RoomEvent.ParticipantConnected, kick)
@@ -161,14 +162,14 @@ export interface PlayerStats {
   width: number | null;
   height: number | null;
   codec: string | null;
-  /** simulcast layer the SFU sends this viewer: f (full), h (half), q (quarter), from the decoded size */
+  /** simulcast layer the SFU sends this viewer: f (full) or h (720p), from the decoded size */
   layer: string | null;
 }
 
 export function layerOf(width: number | null, height: number | null): string | null {
   if (!width || !height) return null;
   const short = Math.min(width, height);
-  return short >= 900 ? "f" : short >= 540 ? "h" : "q";
+  return short >= 900 ? "f" : "h";
 }
 
 /** Turns successive inbound-rtp stats into rates. */

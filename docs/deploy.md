@@ -38,7 +38,7 @@ no access gate: anyone on the venue network who opens a machine's link watches i
 |---|---|
 | Guest Wi-Fi reaches the server on TCP 443 (and 80), **UDP 7882** and **TCP 7881** | client isolation usually blocks only client↔client, but guest VLANs often block the LAN |
 | Room machines reach the server on TCP 443, UDP 7882 / TCP 7881 | WHIP signalling + media |
-| Wi-Fi capacity: ~3 Mbps per viewer on good Wi-Fi (weak phones drop to 1.5 / 0.4 Mbps automatically) | 30 viewers ≈ 90 Mbps of airtime per room |
+| Wi-Fi capacity: ~3 Mbps per viewer on good Wi-Fi (weak phones drop to the 720p layer, ~1.2 Mbps, automatically) | 30 viewers ≈ 90 Mbps of airtime per room |
 | Optional: captive portal links to the viewer pages; entrance display shows a Wi-Fi-join QR (`WIFI:T:WPA;S:<ssid>;P:<pass>;;`) | join Wi-Fi, then scan the screen's QR |
 
 ## Cloud mode: a public VPS

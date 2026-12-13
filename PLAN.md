@@ -24,7 +24,7 @@ during an event.
 ## 2. Architecture
 
 ```
- tray app (presenter or always-on) ─ WHIP, simulcast q/h/f ─► roomcast app ─► LiveKit 1.14 (SFU, no transcoding)
+ tray app (presenter or always-on) ─ WHIP, simulcast h/f ─► roomcast app ─► LiveKit 1.14 (SFU, no transcoding)
    Share / Stop, LIVE · N watching,          (machine token → publisher token)        │ per-phone layer
    link + QR (copy / show on screen)                                                    ▼ (bandwidth, size)
  phones: /s/<code> ── join (token) + SSE (what to show) ──────────────────────── livekit-client player
@@ -47,6 +47,15 @@ LiveKit selects the layer per subscriber from bandwidth estimation and player si
 WHIP endpoint (simulcast rids, no Ingress, no Redis on one node), room APIs for presence/viewer counts/disconnect, an
 embedded TURN server and a load tester. The sender keeps `str0m` + Media Foundation hardware encoders (LiveKit's Rust
 SDK would bring libwebrtc and its own encoders).
+
+### Layers: 1080p + 720p only (v0.1.2)
+
+Two simulcast layers, rids `h` (720p, ~1.2 Mbps) and `f` (full, up to 1080p, ~2.5–3 Mbps); no 360p layer and no option
+for one (screen text is unreadable below 720p). Screen content keeps resolution under congestion and loses frame rate
+instead: encoders get the display-remoting scenario, the sender drops frames rather than scaling, the CI publisher uses
+`contentHint = "text"` + `maintain-resolution`, and phones request layers by device pixels
+(`adaptiveStream.pixelDensity = "screen"`) so they normally get the full layer. LiveKit maps two rids to low/high and
+switches a phone to 720p only when its own bandwidth estimate requires it. `simulcast = false` sends one layer.
 
 ## 3. Tray app (the main UI)
 
@@ -99,7 +108,7 @@ spare (or give the spare the primary's IP) and `docker compose up -d`; tray apps
 | Access | no gate, permanent QR | rolling QR, valid while the channel is in use |
 
 LAN: guest Wi-Fi and all machines reach the server on TCP 443/80, **UDP 7882**, **TCP 7881**; ~3 Mbps of Wi-Fi
-airtime per viewer on good Wi-Fi (weaker phones get 1.5 / 0.4 Mbps layers automatically).
+airtime per viewer on good Wi-Fi (weaker phones get the 720p layer, ~1.2 Mbps, automatically).
 Cloud: public IPv4 with TCP 80/443, UDP 7882, TCP 7881 (+ optional TURN TLS 5349 / UDP 3478).
 
 ## 7. Measurement and testing (priority)
@@ -111,7 +120,7 @@ Cloud: public IPv4 with TCP 80/443, UDP 7882, TCP 7881 (+ optional TURN TLS 5349
   measuring viewers, `lk perf load-test` to 30 / 100 viewers, `tc netem` impairment; report artifact; fails without
   samples.
 - Manual (`docs/testing.md`): target p95 < 500 ms on venue Wi-Fi, startup < 2 s, takeover switch < 1 s without black,
-  recovery < 5 s, sender GPU encode and CPU < 5 % with 3 layers on Quick Sync.
+  recovery < 5 s, sender GPU encode and CPU < 5 % with 2 layers on Quick Sync.
 
 ## 8. Updates
 
@@ -136,7 +145,7 @@ entrance-display link, health, update policy, viewers with layer/latency, revoke
 | M2 | LiveKit relay, simulcast sender, zero-touch viewer | done in PR #1 (v4) |
 | M3 | v5: machines/channels, takeover, tray presenter UI, enrollment, admin rework | PR #1, CI green + screenshots clean |
 | M4 | Latency CI producing numbers | report with samples sent |
-| M5 | Field test: ThinkPad Quick Sync 3-layer load, venue Wi-Fi latency | p95 < 500 ms, GPU < 5 % |
+| M5 | Field test: ThinkPad Quick Sync 2-layer load, venue Wi-Fi latency | p95 < 500 ms, GPU < 5 % |
 | M6 | First signed release; standby server drill | |
 
 ## 11. Open decisions

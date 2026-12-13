@@ -7,10 +7,10 @@
 | Glass-to-glass latency, p95 | **< 500 ms** | 150–300 ms |
 | Time to first picture after scanning | < 2 s | ~1 s |
 | Takeover: laptop starts/stops sharing, phones on the PC's link follow | < 1 s, no black gap | |
-| Phone on weak Wi-Fi / mobile data | drops to a lower layer instead of stalling | |
+| Phone on weak Wi-Fi / mobile data | drops to 720p (or fewer fps) instead of stalling; text stays readable | |
 | Reconnect after a Wi-Fi drop | < 5 s | |
 | Freezes over 10 minutes | 0 | |
-| Sender CPU / GPU Video Encode load (3 layers) | < 5 % / < 5 % | shown per sender in the admin |
+| Sender CPU / GPU Video Encode load (2 layers) | < 5 % / < 5 % | shown per sender in the admin |
 | Dropped frames in Resolume while sending | none | |
 
 ## Manual test with real hardware
@@ -27,7 +27,7 @@
    - latency p50/p95 for 5 minutes on the laptop source, then 5 minutes on the PC source;
    - takeover: on the laptop, Share / Stop sharing 5 times: phones on the PC's link go to the laptop and back within a
      second, without black;
-   - throttle one phone (move far away or use mobile data): its layer drops to Medium/Low instead of freezing;
+   - throttle one phone (move far away or use mobile data): its layer drops to 720p instead of freezing;
    - walk to the far end of the room (weakest Wi-Fi): latency and loss;
    - toggle a phone's Wi-Fi off/on: reconnect time;
    - Task Manager on both machines: CPU, GPU "Video Encode" engine, and Resolume's own fps counter.
@@ -41,7 +41,8 @@
 scenarios). It starts the real stack with host networking on a GitHub runner and runs `apps/web/e2e/latency.spec.ts`:
 
 - a headless Chromium **publisher** draws the barcode of `Date.now()` on a 1080×1920 canvas at 30 fps and publishes
-  it with WHIP as 3-layer simulcast (H.264 if the browser has it, else VP8), with a seeded device token;
+  it with WHIP as 2-layer simulcast (720p + 1080p, H.264 if the browser has it, else VP8; `contentHint = "text"`,
+  `maintain-resolution`), with a seeded device token;
 - 3 **measuring viewers** open the real viewer page (`/s/hall-pc`) with `?diag=1` and decode the barcode → latency samples and
   startup times;
 - **load viewers** from LiveKit's load tester (`lk perf load-test --subscribers N`) bring the room to 30 and 100;
