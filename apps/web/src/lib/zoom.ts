@@ -98,9 +98,12 @@ export function useZoomPan(stage: RefObject<HTMLElement | null>, rotated: boolea
     setZoom(clampZoom(zoomAt(zoom, scale, p.x, p.y), p.w, p.h));
   };
 
+  // Stable identity: the page resets the zoom from an effect when the layout changes.
+  const reset = useCallback(() => setZoom(IDENTITY), []);
+
   return {
     zoom,
-    reset: () => setZoom(IDENTITY),
+    reset,
     /** True right after a drag/pinch, so the tap handler can ignore the click that ends it. */
     consumeMoved: () => {
       const m = moved.current;
