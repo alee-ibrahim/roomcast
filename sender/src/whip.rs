@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use str0m::bwe::Bitrate;
 use str0m::change::{SdpAnswer, SdpPendingOffer};
 use str0m::format::Codec;
 use str0m::media::{Direction, MediaKind, MediaTime, Mid, Rid, Simulcast, SimulcastLayer};
@@ -102,14 +103,29 @@ fn local_ip_towards(server_url: &str) -> Result<IpAddr> {
 
 /// Starts a WHIP session; `rids` are the simulcast layers, lowest first (e.g. ["q", "h", "f"]), or one entry for
 /// no simulcast. Returns once the SDP exchange is done (ICE/DTLS continue in the thread).
-pub fn publish(agent: &ureq::Agent, server_url: &str, whip_url: &str, token: &str, rids: &[&str]) -> Result<Publisher> {
+pub fn publish(
+    agent: &ureq::Agent,
+    server_url: &str,
+    whip_url: &str,
+    token: &str,
+    rids: &[&str],
+    total_kbps: u32,
+) -> Result<Publisher> {
     CRYPTO.call_once(|| str0m::crypto::from_feature_flags().install_process_default());
 
     let ip = local_ip_towards(server_url)?;
     let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).context("cannot open a UDP socket")?;
     let local = socket.local_addr()?;
 
-    let mut rtc = Rtc::builder().clear_codecs().enable_h264(true).build(Instant::now());
+    // Bandwidth estimation also turns on str0m's pacer: a keyframe is ~100+ packets, and sent as one burst it
+    // overflows buffers on the way (lossy upstream -> frozen pictures for viewers). Start the estimate above the
+    // sum of the layers so pacing smooths bursts without holding the stream back.
+    let mut rtc = Rtc::builder()
+        .clear_codecs()
+        .enable_h264(true)
+        .enable_bwe(Some(Bitrate::kbps(u64::from(total_kbps.max(1000)) * 3 / 2)))
+        .set_send_buffer_video(4000)
+        .build(Instant::now());
     rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|e| anyhow!("candidate: {e:?}"))?);
 
     let simulcast = (rids.len() > 1).then(|| {

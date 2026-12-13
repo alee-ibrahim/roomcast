@@ -223,7 +223,8 @@ fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shar
 
     shared.set(Status::Connecting);
     let rids: Vec<&str> = layers.iter().map(|l| l.rid).collect();
-    let publisher = whip::publish(agent, cfg.server(), &cfg.whip_url(), &cfg.device_token, &rids)?;
+    let total_kbps: u32 = layers.iter().map(|l| l.kbps).sum();
+    let publisher = whip::publish(agent, cfg.server(), &cfg.whip_url(), &cfg.device_token, &rids, total_kbps)?;
 
     drop(staging);
     // The layer threads blit from the staging texture under the read lock; the capture thread writes under the
@@ -309,15 +310,23 @@ fn run_layer(job: LayerJob, slot: Arc<RwLock<Option<ID3D11Texture2D>>>) -> Resul
 
     let start = Instant::now();
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(job.fps.max(1)));
-    // Static screens produce no new frames; repeat the last one this often so new viewers still get a picture.
-    let repeat_after = Duration::from_millis(250);
+    // Static screens produce no new frames; repeat the last one at 5 fps so the encoder keeps producing (and can
+    // answer keyframe requests) and new viewers get a picture.
+    let repeat_after = Duration::from_millis(200);
+    // Keyframes: on request (PLI/FIR from the SFU, e.g. when it moves a viewer to this layer), at most every
+    // 250 ms, and every 2 s regardless as a safety net.
+    let mut last_idr = Instant::now();
     let mut last_input = Instant::now() - repeat_after;
     let mut last_seen = 0u64;
     let in_flight: Mutex<VecDeque<(i64, Instant)>> = Mutex::new(VecDeque::new());
 
     loop {
-        if job.sink.keyframe_request.get(job.index).is_some_and(|k| k.swap(false, Ordering::Relaxed)) {
+        let since_idr = last_idr.elapsed();
+        let requested = since_idr >= Duration::from_millis(250)
+            && job.sink.keyframe_request.get(job.index).is_some_and(|k| k.swap(false, Ordering::Relaxed));
+        if requested || since_idr >= Duration::from_secs(2) {
             encoder.force_keyframe();
+            last_idr = Instant::now();
         }
         let mut next_input = || -> Option<(ID3D11Texture2D, i64)> {
             loop {
