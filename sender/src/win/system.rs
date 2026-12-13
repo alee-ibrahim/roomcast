@@ -3,17 +3,21 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
-use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile,
 };
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
 use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CreateMutexW, GetCurrentProcess, SetPriorityClass,
 };
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{
+    FOLDERID_Startup, IShellLinkW, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath, ShellExecuteW, ShellLink,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, Interface, PCWSTR, w};
 
+// Only used to remove the autostart value of earlier builds.
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("roomcast-sender");
 
@@ -51,29 +55,48 @@ pub fn install_if_needed() -> Result<bool> {
     Ok(true)
 }
 
+/// The per-user Startup folder (shell:startup).
+fn startup_dir() -> Option<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Startup, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let path = p.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(p.0 as *const _));
+        path
+    }
+}
+
+fn shortcut_path() -> Option<PathBuf> {
+    startup_dir().map(|d| d.join("roomcast.lnk"))
+}
+
+/// Start with Windows through a shortcut in the user's Startup folder. (Earlier builds wrote the HKCU Run key;
+/// Defender's behaviour model flags new unsigned apps doing that as persistence, so that value is removed.)
 pub fn set_autostart(exe: &Path, on: bool) -> Result<()> {
     unsafe {
-        if on {
-            let value: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                RUN_KEY,
-                RUN_VALUE,
-                REG_SZ.0,
-                Some(value.as_ptr().cast()),
-                (value.len() * 2) as u32,
-            )
-            .ok()
-            .context("autostart")?;
-        } else {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE);
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE);
+    }
+    let lnk = shortcut_path().context("no Startup folder")?;
+    if !on {
+        let _ = std::fs::remove_file(&lnk);
+        return Ok(());
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER)
+            .context("ShellLink")?;
+        link.SetPath(&HSTRING::from(exe.as_os_str()))?;
+        if let Some(dir) = exe.parent() {
+            link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
         }
+        link.SetDescription(w!("roomcast tray app"))?;
+        let file: IPersistFile = link.cast()?;
+        file.Save(&HSTRING::from(lnk.as_os_str()), true).context("save the Startup shortcut")?;
     }
     Ok(())
 }
 
 pub fn autostart_enabled() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, RRF_RT_REG_SZ, None, None, None).is_ok() }
+    shortcut_path().is_some_and(|p| p.exists())
 }
 
 /// Holds the named mutex for the life of the process; None if another instance runs.

@@ -4,6 +4,11 @@
 #                              (docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .)
 #   CADDY_TLS="tls /certs/fullchain.pem /certs/privkey.pem"
 #                              a real certificate for a domain pointed at the LAN IP, obtained via DNS-01 (docs/deploy.md)
+{
+	# Clients send no SNI when DOMAIN is a bare IP address (LAN tests); serve that site's certificate anyway.
+	default_sni {$DOMAIN}
+}
+
 {$DOMAIN} {
 	{$CADDY_TLS}
 	encode zstd gzip
