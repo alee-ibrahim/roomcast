@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+allowBuilds:
+  esbuild: true
+  skills: false
+  tsdown: false
+minimumReleaseAgeExclude:
+  - tsx@4.23.16

@@ -1,0 +1,75 @@
+# roomcast with Docker Compose.
+#
+#   cp .env.example .env   # fill it in
+#   docker compose up -d
+#
+# Local mode (default): run on a small server on the venue LAN; MEDIA_HOST = its LAN IP.
+# Cloud mode: run on a public VPS; MEDIA_HOST = its public IP; ROOMCAST_MODE=cloud.
+# app + Postgres + LiveKit (media relay) + Caddy (HTTPS; /lk -> LiveKit signalling).
+
+name: roomcast
+
+services:
+  postgres:
+    image: postgres:19.0-alpine3.25
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: roomcast
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: roomcast
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U roomcast -d roomcast"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    image: ghcr.io/alee-ibrahim/roomcast:${ROOMCAST_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://roomcast:${POSTGRES_PASSWORD}@postgres:5432/roomcast
+      PUBLIC_URL: https://${DOMAIN:?set DOMAIN}
+      LIVEKIT_URL: http://livekit:7880
+
+  livekit:
+    image: livekit/livekit-server:v1.14.0
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET}"
+      NODE_IP: ${MEDIA_HOST:?set MEDIA_HOST}
+    volumes:
+      - ../livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      # Media for senders and phones (one UDP port, TCP fallback). Signalling goes through Caddy (/lk).
+      - "7882:7882/udp"
+      - "7881:7881/tcp"
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN}
+      CADDY_TLS: ${CADDY_TLS:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  postgres:
+  caddy-data:
+  caddy-config:

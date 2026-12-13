@@ -1,0 +1,123 @@
+# Images on every main push (tag "main"); full release on a tag vX.Y.Z or vX.Y.Z-beta.N:
+#   image   ghcr.io/<owner>/roomcast: X.Y.Z, X.Y and latest (pre-releases: X.Y.Z only)
+#   sender  roomcast-sender.exe signed with minisign (secret SENDER_SIGNING_KEY), its .minisig and the update
+#           manifest roomcast-sender-update.json, attached to the GitHub Release (pre-release for -beta tags)
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/roomcast
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+            type=sha,format=short
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  sender:
+    if: startsWith(github.ref, 'refs/tags/v')
+    # Windows-only build (Windows Graphics Capture + Media Foundation).
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      MINISIGN_VERSION: "2.0.1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: rust
+      - name: Version must match the tag
+        id: v
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          crate=$(grep -m1 '^version' sender/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          [ "$tag" = "$crate" ] || { echo "tag $tag != sender/Cargo.toml $crate"; exit 1; }
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+          case "$tag" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT";; *) echo "prerelease=false" >> "$GITHUB_OUTPUT";; esac
+      - name: Build
+        working-directory: sender
+        run: cargo build --release --locked
+      - name: Sign (minisign)
+        env:
+          SENDER_SIGNING_KEY: ${{ secrets.SENDER_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$SENDER_SIGNING_KEY" ] || { echo "secret SENDER_SIGNING_KEY is missing"; exit 1; }
+          mkdir -p dist tools
+          curl -fsSL -o tools/minisign.zip "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-win64.zip"
+          (cd tools && unzip -q minisign.zip)
+          MS=$(find tools -path '*x86_64*' -name minisign.exe | head -1)
+          cp sender/target/release/roomcast-sender.exe dist/
+          umask 077
+          printf '%s\n' "$SENDER_SIGNING_KEY" > "$RUNNER_TEMP/sender.key"
+          "$MS" -S -s "$RUNNER_TEMP/sender.key" -m dist/roomcast-sender.exe -x dist/roomcast-sender.exe.minisig \
+            -t "roomcast-sender ${{ steps.v.outputs.version }}" -c "roomcast-sender ${{ steps.v.outputs.version }}"
+          rm -f "$RUNNER_TEMP/sender.key"
+          "$MS" -V -p sender/update-pubkey.txt -m dist/roomcast-sender.exe -x dist/roomcast-sender.exe.minisig
+      - name: Update manifest
+        run: |
+          base="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}"
+          cat > dist/roomcast-sender-update.json <<EOF
+          {
+            "version": "${{ steps.v.outputs.version }}",
+            "exe_url": "${base}/roomcast-sender.exe",
+            "signature_url": "${base}/roomcast-sender.exe.minisig",
+            "sha256": "$(sha256sum dist/roomcast-sender.exe | cut -d' ' -f1)"
+          }
+          EOF
+          cat dist/roomcast-sender-update.json
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flags=(--generate-notes --title "roomcast ${GITHUB_REF_NAME}")
+          [ "${{ steps.v.outputs.prerelease }}" = "true" ] && flags+=(--prerelease)
+          gh release view "$GITHUB_REF_NAME" -R "${{ github.repository }}" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" -R "${{ github.repository }}" "${flags[@]}"
+          gh release upload "$GITHUB_REF_NAME" -R "${{ github.repository }}" --clobber \
+            dist/roomcast-sender.exe dist/roomcast-sender.exe.minisig dist/roomcast-sender-update.json

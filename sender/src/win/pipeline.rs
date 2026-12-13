@@ -1,0 +1,378 @@
+//! capture -> GPU convert (one blit per layer) -> hardware encode (one encoder per simulcast layer) -> WHIP,
+//! with reconnects. Runs on its own thread; each layer encodes on its own thread.
+
+use super::capture::Capture;
+use super::displays;
+use super::encoder::Encoder;
+use super::gpu::{Converter, Gpu, staging_texture};
+use crate::config::{Config, Layer};
+use crate::whip::{self, FrameSink};
+use anyhow::{Context, Result, anyhow, bail};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Starting,
+    Connecting,
+    Streaming,
+    Retrying(String),
+    Stopped,
+}
+
+impl Status {
+    pub fn label(&self) -> String {
+        match self {
+            Status::Starting => "Starting".into(),
+            Status::Connecting => "Connecting to the relay".into(),
+            Status::Streaming => "Streaming".into(),
+            Status::Retrying(e) => format!("Retrying: {e}"),
+            Status::Stopped => "Paused".into(),
+        }
+    }
+}
+
+/// What the tray and the heartbeat read.
+pub struct Shared {
+    pub status: Mutex<Status>,
+    /// Set once capture + encoders are up at least once (update health check).
+    pub started_ok: AtomicBool,
+    /// When the captured picture last changed (Windows only delivers frames on change).
+    pub last_change: Mutex<Option<Instant>>,
+    /// Average hardware encode time of the top layer, in microseconds.
+    pub encode_us: AtomicU64,
+    /// Frames encoded (top layer) and dropped since start.
+    pub frames: AtomicU64,
+    pub dropped: AtomicU64,
+    pub encoder: Mutex<Option<String>>,
+    pub layers: Mutex<Vec<Layer>>,
+    pub display: Mutex<Option<String>>,
+}
+
+impl Shared {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            status: Mutex::new(Status::Starting),
+            started_ok: AtomicBool::new(false),
+            last_change: Mutex::new(None),
+            encode_us: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            encoder: Mutex::new(None),
+            layers: Mutex::new(Vec::new()),
+            display: Mutex::new(None),
+        })
+    }
+    fn set(&self, s: Status) {
+        if let Ok(mut g) = self.status.lock() {
+            *g = s;
+        }
+    }
+}
+
+/// What to capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// Windows display number (0 = primary); with `region` from the config if `use_region`
+    Display { number: u32, use_region: bool },
+    /// A top-level window (HWND as isize)
+    Window { hwnd: isize, title: String },
+}
+
+impl Target {
+    pub fn label(&self) -> String {
+        match self {
+            Target::Display { number: 0, use_region: false } => "Primary display".into(),
+            Target::Display { number, use_region: false } => format!("Display {number}"),
+            Target::Display { number, use_region: true } => format!("Region of display {number}"),
+            Target::Window { title, .. } => format!("Window: {}", title.chars().take(40).collect::<String>()),
+        }
+    }
+}
+
+/// Runs until `stop` is set, reconnecting with backoff.
+pub fn run(cfg: Config, target: Target, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let agent = crate::api::agent();
+    let mut backoff = Duration::from_secs(1);
+    while !stop.load(Ordering::Relaxed) {
+        shared.set(Status::Starting);
+        let started = Instant::now();
+        if let Err(e) = session(&cfg, &target, &agent, &shared, &stop) {
+            tracing::warn!("stream stopped: {e:#}");
+            shared.set(Status::Retrying(format!("{e}")));
+        }
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            backoff = Duration::from_secs(1);
+        }
+        let until = Instant::now() + backoff;
+        while Instant::now() < until && !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        backoff = (backoff * 2).min(Duration::from_secs(15));
+    }
+    shared.set(Status::Stopped);
+}
+
+struct FrameSignal {
+    counter: Mutex<u64>,
+    cv: Condvar,
+    resized: AtomicBool,
+}
+
+struct LayerJob {
+    index: usize,
+    layer: Layer,
+    gpu: Arc<Gpu>,
+    capture_size: (u32, u32),
+    crop: RECT,
+    fps: u32,
+    signal: Arc<FrameSignal>,
+    sink: FrameSink,
+    stop: Arc<AtomicBool>,
+    shared: Arc<Shared>,
+    top: bool,
+}
+
+fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shared>, stop: &AtomicBool) -> Result<()> {
+    let gpu = Arc::new(Gpu::new(cfg.gpu_priority)?);
+    if let Ok(mut d) = shared.display.lock() {
+        *d = Some(target.label());
+    }
+    let region = match target {
+        Target::Display { use_region: true, .. } => cfg.region,
+        _ => None,
+    };
+
+    let signal = Arc::new(FrameSignal { counter: Mutex::new(0), cv: Condvar::new(), resized: AtomicBool::new(false) });
+    let staging_slot: Arc<RwLock<Option<ID3D11Texture2D>>> = Arc::new(RwLock::new(None));
+
+    let capture = {
+        let (signal, slot, context, shared) =
+            (signal.clone(), staging_slot.clone(), gpu.context.clone(), shared.clone());
+        let on_frame = move |tex: &ID3D11Texture2D| {
+            let Ok(guard) = slot.write() else { return };
+            let Some(staging) = guard.as_ref() else { return };
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            let mut s = D3D11_TEXTURE2D_DESC::default();
+            unsafe {
+                tex.GetDesc(&mut d);
+                staging.GetDesc(&mut s);
+            }
+            if d.Width != s.Width || d.Height != s.Height {
+                signal.resized.store(true, Ordering::Relaxed);
+                signal.cv.notify_all();
+                return;
+            }
+            unsafe { context.CopyResource(staging, tex) };
+            drop(guard);
+            if let Ok(mut t) = shared.last_change.lock() {
+                *t = Some(Instant::now());
+            }
+            if let Ok(mut n) = signal.counter.lock() {
+                *n += 1;
+            }
+            signal.cv.notify_all();
+        };
+        match target {
+            Target::Display { number, .. } => {
+                let mon = displays::find(*number).ok_or_else(|| anyhow!("display {number} not found"))?;
+                Capture::start(&gpu, mon.handle, cfg.fps, on_frame).context("screen capture")?
+            }
+            Target::Window { hwnd, .. } => {
+                Capture::start_window(&gpu, windows::Win32::Foundation::HWND(*hwnd as _), cfg.fps, on_frame)
+                    .context("window capture (was it closed?)")?
+            }
+        }
+    };
+
+    let staging = staging_texture(&gpu, capture.width, capture.height)?;
+    *staging_slot.write().map_err(|_| anyhow!("lock"))? = Some(staging.clone());
+
+    let crop = match region {
+        Some(r) => RECT {
+            left: r.x.clamp(0, capture.width as i32 - 2),
+            top: r.y.clamp(0, capture.height as i32 - 2),
+            right: (r.x + r.width as i32).clamp(2, capture.width as i32),
+            bottom: (r.y + r.height as i32).clamp(2, capture.height as i32),
+        },
+        None => RECT { left: 0, top: 0, right: capture.width as i32, bottom: capture.height as i32 },
+    };
+    let layers = cfg.layers((crop.right - crop.left) as u32, (crop.bottom - crop.top) as u32);
+    if let Ok(mut l) = shared.layers.lock() {
+        *l = layers.clone();
+    }
+    tracing::info!(
+        "capturing {} ({}x{}), area {:?}, layers {:?}",
+        target.label(),
+        capture.width,
+        capture.height,
+        crop,
+        layers
+    );
+
+    shared.set(Status::Connecting);
+    let rids: Vec<&str> = layers.iter().map(|l| l.rid).collect();
+    let publisher = whip::publish(agent, cfg.server(), &cfg.whip_url(), &cfg.device_token, &rids)?;
+
+    drop(staging);
+    // The layer threads blit from the staging texture under the read lock; the capture thread writes under the
+    // write lock, so a frame is never overwritten mid-blit.
+    let layer_stop = Arc::new(AtomicBool::new(false));
+    let mut threads = Vec::new();
+    for (index, layer) in layers.iter().copied().enumerate() {
+        let job = LayerJob {
+            index,
+            layer,
+            gpu: gpu.clone(),
+            capture_size: (capture.width, capture.height),
+            crop,
+            fps: cfg.fps,
+            signal: signal.clone(),
+            sink: publisher.sink.clone(),
+            stop: layer_stop.clone(),
+            shared: shared.clone(),
+            top: index == layers.len() - 1,
+        };
+        let slot = staging_slot.clone();
+        threads.push(std::thread::Builder::new().name(format!("encode-{}", layer.rid)).spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            run_layer(job, slot)
+        })?);
+    }
+
+    let mut was_connected = false;
+    let mut ended: Option<anyhow::Error> = None;
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let connected = publisher.connected.load(Ordering::Relaxed);
+        if connected != was_connected {
+            shared.set(if connected { Status::Streaming } else { Status::Connecting });
+            was_connected = connected;
+        }
+        if stop.load(Ordering::Relaxed) || publisher.is_finished() {
+            break;
+        }
+        if signal.resized.load(Ordering::Relaxed) {
+            ended = Some(anyhow!("display resolution changed"));
+            break;
+        }
+        if threads.iter().any(|t| t.is_finished()) {
+            break;
+        }
+    }
+    layer_stop.store(true, Ordering::Relaxed);
+    signal.cv.notify_all();
+    for t in threads {
+        match t.join() {
+            Ok(Err(e)) if ended.is_none() => ended = Some(e),
+            Err(_) if ended.is_none() => ended = Some(anyhow!("encoder thread panicked")),
+            _ => {}
+        }
+    }
+    drop(capture);
+    let net = publisher.stop();
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    if let Some(e) = ended {
+        return Err(e);
+    }
+    net?;
+    bail!("relay session ended")
+}
+
+/// One simulcast layer: blit the staging texture to this layer's size, encode, hand frames to the network.
+fn run_layer(job: LayerJob, slot: Arc<RwLock<Option<ID3D11Texture2D>>>) -> Result<()> {
+    let staging = slot.read().map_err(|_| anyhow!("lock"))?.clone().ok_or_else(|| anyhow!("no staging texture"))?;
+    let (cw, ch) = job.capture_size;
+    let mut converter = Converter::new(&job.gpu, &staging, cw, ch, job.crop, job.layer.width, job.layer.height, 6)?;
+    let mut encoder = Encoder::new(&job.gpu, job.layer.width, job.layer.height, job.fps, job.layer.kbps * 1000)?;
+    if job.top {
+        job.shared.started_ok.store(true, Ordering::Relaxed);
+        if let Ok(mut e) = job.shared.encoder.lock() {
+            *e = Some(encoder.name.clone());
+        }
+    }
+
+    let start = Instant::now();
+    let frame_interval = Duration::from_secs_f64(1.0 / f64::from(job.fps.max(1)));
+    // Static screens produce no new frames; repeat the last one this often so new viewers still get a picture.
+    let repeat_after = Duration::from_millis(250);
+    let mut last_input = Instant::now() - repeat_after;
+    let mut last_seen = 0u64;
+    let in_flight: Mutex<VecDeque<(i64, Instant)>> = Mutex::new(VecDeque::new());
+
+    loop {
+        if job.sink.keyframe_request.get(job.index).is_some_and(|k| k.swap(false, Ordering::Relaxed)) {
+            encoder.force_keyframe();
+        }
+        let mut next_input = || -> Option<(ID3D11Texture2D, i64)> {
+            loop {
+                if job.stop.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let since = last_input.elapsed();
+                if since < frame_interval {
+                    std::thread::sleep(frame_interval - since);
+                }
+                let n = {
+                    let guard = job.signal.counter.lock().ok()?;
+                    let (guard, _) =
+                        job.signal.cv.wait_timeout_while(guard, Duration::from_millis(50), |n| *n == last_seen).ok()?;
+                    *guard
+                };
+                if n != last_seen || last_input.elapsed() >= repeat_after {
+                    last_seen = n;
+                    last_input = Instant::now();
+                    // Read lock: the capture thread does not overwrite the staging texture during the blit.
+                    let tex = {
+                        let _read = slot.read().ok()?;
+                        converter.convert().ok()?
+                    };
+                    let hns = (start.elapsed().as_nanos() / 100) as i64;
+                    if let Ok(mut q) = in_flight.lock() {
+                        q.push_back((hns, Instant::now()));
+                        if q.len() > 32 {
+                            q.pop_front();
+                        }
+                    }
+                    return Some((tex, hns));
+                }
+            }
+        };
+        let mut output = |e: super::encoder::Encoded| {
+            if job.top {
+                if let Ok(mut q) = in_flight.lock() {
+                    if let Some(pos) = q.iter().position(|(t, _)| *t == e.time) {
+                        let us = q[pos].1.elapsed().as_micros() as u64;
+                        let avg = job.shared.encode_us.load(Ordering::Relaxed);
+                        job.shared.encode_us.store(if avg == 0 { us } else { (avg * 9 + us) / 10 }, Ordering::Relaxed);
+                        q.drain(..=pos);
+                    }
+                }
+                job.shared.frames.fetch_add(1, Ordering::Relaxed);
+            }
+            let rtp = (e.time.max(0) as u64) * 9 / 1000;
+            if !job.sink.send(whip::Frame { layer: job.index, data: e.data, rtp_90k: rtp }) {
+                job.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+        };
+        match encoder.step(&mut next_input, &mut output)? {
+            true => {}
+            false => return Ok(()),
+        }
+    }
+}

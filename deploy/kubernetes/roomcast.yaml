@@ -1,0 +1,187 @@
+# roomcast on Kubernetes: app (2 replicas) + LiveKit (1 replica, single node, no Redis).
+# Postgres is not included: point DATABASE_URL at your own (CloudNativePG, a managed DB, ...) and back it up.
+# Secrets: secret.example.yaml (or your secret manager -> Secret "roomcast").
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: roomcast
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: roomcast
+  namespace: roomcast
+data:
+  ROOMCAST_MODE: cloud
+  PUBLIC_URL: https://cast.example.org
+  LIVEKIT_URL: http://livekit:7880
+  # Browsers reach LiveKit signalling through the Ingress path /lk (stripped, see below).
+  LIVEKIT_PUBLIC_URL: wss://cast.example.org/lk
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: roomcast
+  namespace: roomcast
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: roomcast }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: roomcast }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: ghcr.io/alee-ibrahim/roomcast:latest
+          ports:
+            - { name: http, containerPort: 8080 }
+          envFrom:
+            - configMapRef: { name: roomcast }
+            - secretRef: { name: roomcast }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: roomcast
+  namespace: roomcast
+spec:
+  selector: { app.kubernetes.io/name: roomcast }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: livekit
+  namespace: roomcast
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: livekit }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: livekit }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: livekit
+          image: livekit/livekit-server:v1.14.0
+          args: ["--config", "/etc/livekit/livekit.yaml"]
+          env:
+            - name: LIVEKIT_API_KEY
+              valueFrom: { secretKeyRef: { name: roomcast, key: LIVEKIT_API_KEY } }
+            - name: LIVEKIT_API_SECRET
+              valueFrom: { secretKeyRef: { name: roomcast, key: LIVEKIT_API_SECRET } }
+            - name: LIVEKIT_KEYS
+              value: "$(LIVEKIT_API_KEY): $(LIVEKIT_API_SECRET)"
+            # The public address of the LoadBalancer below, as phones and senders reach it.
+            - name: NODE_IP
+              value: 203.0.113.10
+          ports:
+            - { name: http, containerPort: 7880 }
+            - { name: rtc-udp, containerPort: 7882, protocol: UDP }
+            - { name: rtc-tcp, containerPort: 7881, protocol: TCP }
+          volumeMounts:
+            - { name: config, mountPath: /etc/livekit, readOnly: true }
+          resources:
+            requests: { cpu: 500m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: config
+          configMap: { name: livekit }
+---
+# Signalling + API: reached by the app and (through the Ingress /lk path) by browsers.
+apiVersion: v1
+kind: Service
+metadata:
+  name: livekit
+  namespace: roomcast
+spec:
+  selector: { app.kubernetes.io/name: livekit }
+  ports:
+    - { name: http, port: 7880, targetPort: http }
+---
+# Media: the ports senders and phones must reach. externalTrafficPolicy Local keeps client addresses.
+apiVersion: v1
+kind: Service
+metadata:
+  name: livekit-rtc
+  namespace: roomcast
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector: { app.kubernetes.io/name: livekit }
+  ports:
+    - { name: rtc-udp, port: 7882, targetPort: 7882, protocol: UDP }
+    - { name: rtc-tcp, port: 7881, targetPort: 7881, protocol: TCP }
+---
+# HTTPS for the app and LiveKit signalling. Any ingress / Gateway API route works; it must pass WebSockets on /lk
+# (prefix stripped) and must not buffer responses (server-sent events). Shown for ingress-nginx.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: roomcast
+  namespace: roomcast
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+spec:
+  rules:
+    - host: cast.example.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: roomcast, port: { name: http } }
+  tls:
+    - hosts: [cast.example.org]
+      secretName: roomcast-tls
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: roomcast-livekit
+  namespace: roomcast
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+spec:
+  rules:
+    - host: cast.example.org
+      http:
+        paths:
+          - path: /lk(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: livekit, port: { name: http } }
+  tls:
+    - hosts: [cast.example.org]
+      secretName: roomcast-tls

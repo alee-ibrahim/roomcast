@@ -1,0 +1,423 @@
+import { ActivityIcon, Loader2Icon, MonitorOffIcon, QrCodeIcon } from "lucide-react";
+import { RoomEvent } from "livekit-client";
+import { useEffect, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router";
+import { Badge } from "@/components/ui/badge";
+import { STRIP, latencyFrom, readStrip } from "@/lib/barcode";
+import { syncClock } from "@/lib/clock";
+import { kbps, ms, pct } from "@/lib/format";
+import { type PlayerStats, RoomPlayer, StatsSampler } from "@/lib/player";
+
+interface ChannelState {
+  /** LiveKit room the picture is in */
+  room: string;
+  /** machine code on screen and its identity */
+  source: string | null;
+  identity: string | null;
+  online: boolean;
+}
+
+interface JoinInfo extends ChannelState {
+  channel: { name: string; code: string };
+  viewerId: string;
+  livekitUrl: string;
+  token: string;
+}
+
+type Phase = "loading" | "error" | "waiting" | "connecting" | "playing";
+
+const ERRORS: Record<string, { title: string; body: string }> = {
+  expired: { title: "This QR code has expired", body: "Scan the QR code on the screen again." },
+  no_session: { title: "Scan the QR code on the screen", body: "This stream is only for people in the room." },
+  ended: { title: "Scan the QR code again", body: "This screen has not been shared for a while." },
+  not_found: { title: "Link not found", body: "Check the QR code or the link and try again." },
+  unknown: { title: "Link not found", body: "Check the QR code or the link and try again." },
+};
+
+declare global {
+  interface Window {
+    __roomcast?: {
+      latencies: number[];
+      startupMs: number | null;
+      reconnects: number;
+      stats: PlayerStats | null;
+      phase: Phase;
+    };
+  }
+}
+
+function viewerId(): string {
+  try {
+    const existing = localStorage.getItem("roomcast-viewer");
+    if (existing && /^[a-z0-9-]{8,40}$/.test(existing)) return existing;
+    const id = crypto.randomUUID();
+    localStorage.setItem("roomcast-viewer", id);
+    return id;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+class JoinError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
+
+async function join(code: string): Promise<JoinInfo> {
+  const res = await fetch(`/api/channels/${encodeURIComponent(code)}/join`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ viewerId: viewerId() }),
+    cache: "no-store",
+  });
+  const body = (await res.json().catch(() => ({}))) as JoinInfo & { error?: string };
+  if (!res.ok) throw new JoinError(body.error ?? (res.status === 429 ? "busy" : "unknown"));
+  return body;
+}
+
+/**
+ * The phone page: joins, plays whatever the shared screen shows and recovers by itself forever (network changes, server
+ * restarts, sender restarts). No buttons; the picture is muted video only.
+ */
+export function ViewerPage() {
+  const { code: slug = "" } = useParams();
+  const [params] = useSearchParams();
+  const [info, setInfo] = useState<JoinInfo | null>(null);
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [error, setError] = useState<string>(params.get("e") ?? "");
+  const [live, setLive] = useState<ChannelState | null>(null);
+  const [online, setOnline] = useState(false);
+  const [chrome, setChrome] = useState(true);
+  const [diag, setDiag] = useState(params.get("diag") === "1");
+  const [stats, setStats] = useState<PlayerStats | null>(null);
+  const [latency, setLatency] = useState<number | null>(null);
+  const [active, setActive] = useState(0);
+
+  const videoA = useRef<HTMLVideoElement>(null);
+  const videoB = useRef<HTMLVideoElement>(null);
+  const player = useRef<RoomPlayer | null>(null);
+  const reconnects = useRef(0);
+  const clockOffset = useRef(0);
+  const latencies = useRef<number[]>([]);
+  const taps = useRef<number[]>([]);
+  const joinedRoom = useRef<string | null>(null);
+  const [rejoin, setRejoin] = useState(0);
+
+  // 1. Join + connect, and reconnect forever with backoff.
+  useEffect(() => {
+    if (params.get("e")) {
+      setPhase("error");
+      return;
+    }
+    let stopped = false;
+    let backoff = 1000;
+    let timer: number | undefined;
+    const run = async () => {
+      if (stopped) return;
+      try {
+        const j = await join(slug);
+        if (stopped) return;
+        setInfo(j);
+        joinedRoom.current = j.room;
+        setLive(j);
+        setOnline(j.online);
+        const p = new RoomPlayer([videoA.current!, videoB.current!], () => {
+          setActive(p.activeIndex);
+          setPhase("playing");
+          backoff = 1000;
+        });
+        p.room.on(RoomEvent.Disconnected, () => {
+          if (stopped || player.current !== p) return;
+          reconnects.current++;
+          setPhase("connecting");
+          timer = window.setTimeout(run, backoff);
+          backoff = Math.min(15_000, backoff * 2);
+        });
+        const old = player.current;
+        player.current = p;
+        old?.disconnect().catch(() => undefined);
+        await p.connect(j.livekitUrl, j.token);
+        if (j.identity) p.show(j.identity);
+      } catch (e) {
+        if (stopped) return;
+        if (e instanceof JoinError && ["no_session", "ended", "not_found", "expired"].includes(e.code)) {
+          setError(e.code);
+          setPhase("error");
+          return;
+        }
+        reconnects.current++;
+        setPhase("connecting");
+        timer = window.setTimeout(run, backoff);
+        backoff = Math.min(15_000, backoff * 2);
+      }
+    };
+    void run();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      void player.current?.disconnect();
+      player.current = null;
+    };
+  }, [slug, params, rejoin]);
+
+  // 2. Follow what the channel shows: another machine in the same LiveKit room -> seamless switch;
+  //    a different LiveKit room (takeover target changed) -> join again.
+  useEffect(() => {
+    if (!info || !live) return;
+    if (joinedRoom.current && live.room !== joinedRoom.current) {
+      setRejoin((n) => n + 1);
+      return;
+    }
+    if (live.identity) player.current?.show(live.identity);
+    if (!online && phase !== "error") setPhase("waiting");
+    if (online && phase === "waiting") setPhase("connecting");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info, live, online]);
+
+  // 3. Server-sent events: what the channel shows now. EventSource reconnects by itself.
+  useEffect(() => {
+    if (!info) return;
+    const es = new EventSource(`/api/channels/${encodeURIComponent(slug)}/events`);
+    es.addEventListener("state", (ev) => {
+      const s = JSON.parse((ev as MessageEvent<string>).data) as ChannelState;
+      setLive(s);
+      setOnline(s.online);
+    });
+    es.addEventListener("ended", () => {
+      es.close();
+      void player.current?.disconnect();
+      setError("ended");
+      setPhase("error");
+    });
+    return () => es.close();
+  }, [info, slug]);
+
+  // 4. Clock sync for the glass-to-glass estimate.
+  useEffect(() => {
+    void syncClock().then((c) => (clockOffset.current = c.offsetMs));
+  }, []);
+
+  // 5. Stall watchdog: no new frames for 8 s while the source is live -> re-subscribe.
+  useEffect(() => {
+    if (phase !== "playing") return;
+    let last = -1;
+    let stalled = 0;
+    const t = window.setInterval(() => {
+      const v = (active === 0 ? videoA : videoB).current;
+      const n = v?.getVideoPlaybackQuality?.().totalVideoFrames ?? -1;
+      stalled = n === last ? stalled + 1 : 0;
+      last = n;
+      if (stalled >= 8 && online) {
+        stalled = 0;
+        reconnects.current++;
+        player.current?.refresh();
+      }
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [phase, active, online]);
+
+  // 6. Stats: sample every second, upload every 5 s.
+  useEffect(() => {
+    const sampler = new StatsSampler();
+    let n = 0;
+    let lastTrack: unknown = null;
+    const t = window.setInterval(async () => {
+      const track = player.current?.track;
+      if (track !== lastTrack) {
+        sampler.reset();
+        lastTrack = track;
+      }
+      const st = track ? sampler.sample(await track.getRTCStatsReport().catch(() => undefined)) : null;
+      setStats(st);
+      const recent = latencies.current.slice(-90);
+      const med = recent.length ? [...recent].sort((a, b) => a - b)[Math.floor(recent.length / 2)]! : null;
+      setLatency(med);
+      const startup = player.current?.firstFrameAt ?? null;
+      window.__roomcast = { latencies: latencies.current, startupMs: startup, reconnects: reconnects.current, stats: st, phase };
+      if (++n % 5 === 0 && st) {
+        const source = player.current?.identity?.replace(/^src-/, "") ?? null;
+        void fetch(`/api/channels/${encodeURIComponent(slug)}/stats`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            viewerId: info?.viewerId ?? viewerId(),
+            latencyMs: med,
+            rttMs: st.rttMs,
+            jitterMs: st.jitterMs,
+            lossPct: st.lossPct,
+            fps: st.fps,
+            kbps: st.kbps,
+            jitterBufferMs: st.jitterBufferMs,
+            framesDropped: st.framesDropped,
+            freezes: st.freezes,
+            reconnects: reconnects.current,
+            startupMs: startup === null ? null : Math.round(startup),
+            width: st.width,
+            height: st.height,
+            codec: st.codec,
+            layer: st.layer,
+            source,
+          }),
+        }).catch(() => undefined);
+      }
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [slug, phase, info]);
+
+  // 7. Glass-to-glass: decode the measurement barcode from rendered frames (diagnostics on).
+  useEffect(() => {
+    if (!diag || phase !== "playing") return;
+    const video = (active === 0 ? videoA : videoB).current!;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx || !("requestVideoFrameCallback" in video)) return;
+    let handle = 0;
+    let stop = false;
+    const onFrame = () => {
+      if (stop) return;
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      if (w && h) {
+        const sx = Math.floor(STRIP.x0 * w);
+        const sy = Math.floor(STRIP.y0 * h);
+        const sw = Math.max(1, Math.floor((STRIP.x1 - STRIP.x0) * w));
+        const sh = Math.max(1, Math.floor((STRIP.y1 - STRIP.y0) * h));
+        canvas.width = sw;
+        canvas.height = sh;
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+        const ts = readStrip(ctx.getImageData(0, 0, sw, sh).data, sw, sh);
+        if (ts !== null) {
+          const l = latencyFrom(ts, Date.now() + clockOffset.current);
+          if (l > -1000 && l < 60_000) {
+            latencies.current.push(l);
+            if (latencies.current.length > 3000) latencies.current.shift();
+          }
+        }
+      }
+      handle = video.requestVideoFrameCallback(onFrame);
+    };
+    handle = video.requestVideoFrameCallback(onFrame);
+    return () => {
+      stop = true;
+      video.cancelVideoFrameCallback(handle);
+    };
+  }, [diag, phase, active]);
+
+  // Auto-hide the top bar.
+  useEffect(() => {
+    if (!chrome || phase !== "playing") return;
+    const t = window.setTimeout(() => setChrome(false), 3500);
+    return () => window.clearTimeout(t);
+  }, [chrome, phase]);
+
+  const onTap = () => {
+    setChrome(true);
+    const now = Date.now();
+    taps.current = [...taps.current.filter((t) => now - t < 600), now];
+    if (taps.current.length >= 3) {
+      taps.current = [];
+      setDiag((d) => !d);
+    }
+  };
+
+  const err = ERRORS[error] ?? ERRORS.no_session!;
+  const showMessage = phase === "error";
+
+  return (
+    <div className="dark fixed inset-0 overflow-hidden bg-black text-foreground select-none" onClick={onTap}>
+      {[videoA, videoB].map((ref, i) => (
+        <video
+          key={i}
+          ref={ref}
+          className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-200 ${
+            phase === "playing" && active === i ? "opacity-100" : "opacity-0"
+          }`}
+          autoPlay
+          playsInline
+          muted
+        />
+      ))}
+
+      {!showMessage && (
+        <div
+          className={`absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 transition-opacity duration-300 ${
+            chrome || phase !== "playing" ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-white">{info?.channel.name ?? "roomcast"}</p>
+            {live?.source && live.source !== slug && <p className="text-xs text-white/60">showing {live.source}</p>}
+          </div>
+          {phase === "playing" ? (
+            <Badge className="gap-1 bg-red-600 text-white">
+              <span className="size-1.5 animate-pulse rounded-full bg-white" />
+              LIVE
+            </Badge>
+          ) : (
+            <Badge variant="secondary">{phase === "waiting" ? "Offline" : "Connecting"}</Badge>
+          )}
+        </div>
+      )}
+
+      {(phase === "loading" || phase === "connecting" || phase === "waiting") && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+          {phase === "waiting" ? (
+            <>
+              <MonitorOffIcon className="size-8 text-white/50" />
+              <p className="text-base font-medium text-white">Waiting for the screen to be shared</p>
+              <p className="max-w-xs text-sm text-white/60">The picture appears here by itself as soon as the screen is shared.</p>
+            </>
+          ) : (
+            <>
+              <Loader2Icon className="size-8 animate-spin text-white/60" />
+              <p className="text-sm text-white/70">Connecting…</p>
+            </>
+          )}
+        </div>
+      )}
+
+      {showMessage && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+          <QrCodeIcon className="size-10 text-white/60" />
+          <h1 className="text-lg font-semibold text-white">{err.title}</h1>
+          <p className="max-w-xs text-sm text-white/60">{err.body}</p>
+        </div>
+      )}
+
+      {diag && !showMessage && (
+        <div
+          className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 w-56 rounded-lg bg-black/75 p-3 font-mono text-[11px] leading-5 text-white shadow-lg backdrop-blur"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <p className="mb-1 flex items-center gap-1.5 font-sans text-xs font-semibold">
+            <ActivityIcon className="size-3.5" /> Diagnostics
+          </p>
+          <Row k="glass-to-glass" v={latency === null ? "no pattern" : ms(latency)} />
+          <Row k="startup" v={ms(player.current?.firstFrameAt)} />
+          <Row k="layer" v={stats?.layer ? { f: "full", h: "medium", q: "low" }[stats.layer] ?? stats.layer : "–"} />
+          <Row k="video" v={stats?.width ? `${stats.width}×${stats.height} ${stats.codec ?? ""}` : "–"} />
+          <Row k="fps" v={stats?.fps?.toFixed(0) ?? "–"} />
+          <Row k="bitrate" v={kbps(stats?.kbps)} />
+          <Row k="rtt" v={ms(stats?.rttMs)} />
+          <Row k="jitter" v={ms(stats?.jitterMs)} />
+          <Row k="jitter buffer" v={ms(stats?.jitterBufferMs)} />
+          <Row k="loss" v={pct(stats?.lossPct)} />
+          <Row k="decoded / dropped" v={`${stats?.framesDecoded ?? 0} / ${stats?.framesDropped ?? 0}`} />
+          <Row k="freezes" v={String(stats?.freezes ?? 0)} />
+          <Row k="reconnects" v={String(reconnects.current)} />
+          <Row k="clock offset" v={ms(clockOffset.current)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Row({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex justify-between gap-2">
+      <span className="text-white/60">{k}</span>
+      <span className="truncate">{v}</span>
+    </div>
+  );
+}

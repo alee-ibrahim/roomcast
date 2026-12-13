@@ -1,0 +1,59 @@
+# roomcast tray app (Windows)
+
+Requirements: Windows 10 2004 or Windows 11 (Windows Graphics Capture), a GPU with a hardware H.264 encoder (NVIDIA
+NVENC, Intel Quick Sync, AMD AMF) and its normal driver. Network: TCP 443 to the server and UDP 7882 (or TCP 7881)
+to the media address.
+
+## Install
+
+1. Run `roomcast-sender.exe` once. It copies itself to `%LOCALAPPDATA%\roomcast\app`, starts with Windows, sits in
+   the tray and opens `%APPDATA%\roomcast\sender.toml`.
+2. Set `server_url` and either
+   - `device_token` from the admin (Machines → **Add machine**, shown once), or
+   - `enroll_key` (the server's `ENROLL_KEY`): the app registers itself as a presenter machine with a short random
+     link and fills in its token. Optional `name`.
+3. Tray → **Reload config**. The menu shows the machine's link (e.g. `https://cast.example.org/s/k7m2`).
+
+`roomcast-sender.exe --displays` lists displays with their numbers and positions.
+
+## Presenter mode (default)
+
+- **Share a screen** ▸ a display (or the `region` from the config), **Share a window** ▸ an open window.
+- While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared screen.
+  With **Show QR code on screen** the machine's QR appears in a corner so people can scan it. Neither the pill nor
+  the QR is part of the stream.
+- **Copy link** puts the link on the clipboard (to paste into a chat or a slide).
+- **Stop sharing** ends it; phones show "Waiting for the screen to be shared" and start again by themselves next time.
+
+## Always-on mode (fixed installs)
+
+Set in the admin (machine → Mode). The app shares `display` (and `region`, e.g. the 9:16 part of an LED wall) from
+boot, reconnects forever and needs nobody. **Pause** exists for maintenance only.
+
+## Takeover (laptop + PC on one wall)
+
+In the admin, set the laptop to *take over* the PC's link. While the laptop shares, phones on the PC's link see the
+laptop; when it stops, the PC's picture returns. One printed QR (the PC's) is enough for the wall.
+
+## Quality and load
+
+Three simulcast layers (full size up to 1920 on the long side, 720p, 360p) so each phone gets what its connection
+can take; `simulcast = false` sends one layer. The app runs at below-normal priority with its own GPU device at
+reduced GPU priority, frames never leave the GPU, and it reports CPU %, GPU Video Encode %, encode time and layers to
+the admin (machine page → Health).
+
+## Updates
+
+Checked at start and every 6 hours from GitHub Releases (or `update_url`). Each release exe is signed with minisign;
+the public key is built in and the signature must name the exact version. The admin sets the channel (stable / beta)
+or holds a machine at its version. An update is applied only while the machine is not on screen; if the new version
+does not report healthy within 90 s the old one is restored and the new one is never tried again on that machine.
+
+## Releasing (maintainers)
+
+Tag `vX.Y.Z` (or `vX.Y.Z-beta.N`) with `sender/Cargo.toml` at the same version. The release workflow builds on
+`windows-latest`, signs with the `SENDER_SIGNING_KEY` secret (minisign secret key; public key in
+`sender/update-pubkey.txt`) and publishes the exe, its `.minisig` and `roomcast-sender-update.json`. A mirror for
+`update_url` serves `latest/`, `beta/` and `v<version>/` folders with those three files.
+
+Future: Authenticode signing (needs a code-signing certificate).

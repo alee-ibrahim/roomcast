@@ -1,0 +1,52 @@
+import { serve } from "@hono/node-server";
+import { createApp } from "./app.ts";
+import { loadConfig } from "./config.ts";
+import { createDb, migrate } from "./db.ts";
+import { LiveState } from "./live.ts";
+import { DemoRelay, LiveKit } from "./livekit.ts";
+import { Signer } from "./tokens.ts";
+
+const cfg = loadConfig();
+const db = createDb(cfg.DATABASE_URL);
+await migrate(db);
+
+const relay = cfg.DEMO_MEDIA
+  ? new DemoRelay(async () =>
+      (
+        await db.query<{ code: string; home: string; viewers: number }>(
+          `select m.code, coalesce(t.code, m.code) as home, coalesce((m.stats->>'demoViewers')::int, 0) as viewers
+             from machines m left join machines t on t.id = m.publish_into
+            where m.revoked_at is null and m.stats->>'status' = 'Sharing'`,
+        )
+      ).rows,
+    )
+  : new LiveKit(cfg);
+const live = new LiveState(db, relay);
+live.start();
+if (cfg.DEMO_MEDIA) {
+  // Demo data has no real tray apps or phones: keep the seeded ones looking connected.
+  const touch = () =>
+    void Promise.all([
+      db.query("update machines set last_seen_at = now(), stats_at = now() where revoked_at is null and stats->>'status' <> 'Offline'"),
+      db.query("update viewer_stats set last_seen_at = now()"),
+    ]).catch(() => undefined);
+  touch();
+  setInterval(touch, 5000).unref();
+}
+
+const app = createApp({ cfg, db, relay, live, signer: new Signer(cfg.SESSION_SECRET) });
+
+const server = serve({ fetch: app.fetch, port: cfg.PORT, hostname: "0.0.0.0" }, (info) => {
+  console.log(
+    `roomcast listening on :${info.port} (mode ${cfg.ROOMCAST_MODE}, rolling QR ${cfg.qrRotation ? "on" : "off"}${cfg.DEMO_MEDIA ? ", DEMO relay" : ""})`,
+  );
+  if (!cfg.localLogin && !cfg.oidc) console.warn("No admin login configured: set ADMIN_EMAIL/ADMIN_PASSWORD or OIDC_*");
+});
+
+const shutdown = () => {
+  live.stop();
+  server.close(() => void db.end().then(() => process.exit(0)));
+  setTimeout(() => process.exit(0), 5000).unref();
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

@@ -1,0 +1,47 @@
+# Windows sender: format, lint, unit tests and a release build (artifact) on every change.
+name: Sender
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sender-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    # Windows-only build (Windows Graphics Capture + Media Foundation).
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: sender
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sender
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Release build
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roomcast-sender
+          path: sender/target/release/roomcast-sender.exe
+          retention-days: 14

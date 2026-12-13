@@ -1,0 +1,104 @@
+import { mkdirSync } from "node:fs";
+import { type Page, expect, test } from "@playwright/test";
+
+const OUT = process.env.SCREENSHOT_DIR ?? "screenshots";
+const WIDTHS = [360, 390, 412, 768, 1024, 1440, 1920];
+const height = (w: number) => (w < 600 ? 800 : w < 1100 ? 1024 : w < 1600 ? 900 : 1080);
+const EMAIL = process.env.ADMIN_EMAIL ?? "admin@example.org";
+const PASSWORD = process.env.ADMIN_PASSWORD ?? "screenshots-password";
+const DISPLAY_KEY = process.env.SEED_DISPLAY_KEY ?? "display-key-for-screenshots";
+
+mkdirSync(OUT, { recursive: true });
+
+async function shot(page: Page, name: string, w: number) {
+  await page.waitForTimeout(400);
+  // No horizontal page scroll at any width.
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, `${name} @${w}: horizontal overflow ${overflow}px`).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: `${OUT}/${name}-${w}.png`, fullPage: true });
+}
+
+async function login(page: Page) {
+  await page.goto("/admin/login");
+  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL("**/admin", { timeout: 20_000 });
+}
+
+for (const w of WIDTHS) {
+  test(`pages @${w}`, async ({ page, browser }) => {
+    await page.setViewportSize({ width: w, height: height(w) });
+
+    await page.goto("/admin/login");
+    await page.getByRole("button", { name: "Sign in" }).waitFor({ timeout: 20_000 });
+    await shot(page, "01-login", w);
+
+    await login(page);
+    await page.getByRole("heading", { name: "Sharing now" }).waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(1500);
+    await shot(page, "02-overview", w);
+
+    if (w < 768) {
+      await page.getByRole("button", { name: "Toggle menu" }).click();
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: `${OUT}/03-menu-${w}.png` });
+      await page.keyboard.press("Escape");
+    }
+
+    await page.goto("/admin/machines");
+    await page.getByText("Main Hall media PC").first().waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(800);
+    await shot(page, "04-machines", w);
+    await page.getByRole("button", { name: "Add machine" }).first().click();
+    await page.getByRole("dialog").waitFor({ timeout: 20_000 });
+    await page.getByLabel("Name").fill(`Library laptop ${w}`);
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: `${OUT}/05-machines-add-dialog-${w}.png` });
+    await page.getByRole("button", { name: "Add machine" }).last().click();
+    await page.getByText("Machine added").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: `${OUT}/06-machines-added-token-${w}.png` });
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await page.getByRole("link", { name: "Main Hall media PC" }).first().click();
+    await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(800);
+    await shot(page, "07-machine-detail-pc", w);
+
+    await page.goto("/admin/machines");
+    await page.getByRole("link", { name: "Main Hall laptop" }).first().click();
+    await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(800);
+    await shot(page, "09-machine-detail-laptop-takeover", w);
+    // (the display link of hall-pc is seeded for the public display page; rotate the laptop's instead)
+    await page.getByRole("button", { name: "Display link" }).click();
+    await page.getByText("Entrance display link").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: `${OUT}/08-machine-display-link-${w}.png` });
+    await page.getByRole("button", { name: "Done" }).click();
+
+    await page.goto("/admin/viewers");
+    await page.waitForTimeout(800);
+    await shot(page, "10-viewers", w);
+
+    // Public pages in a fresh context (no admin cookie).
+    const ctx = await browser.newContext({ viewport: { width: w, height: height(w) } });
+    const p = await ctx.newPage();
+    await p.goto("/");
+    await shot(p, "11-home", w);
+    await p.goto("/s/k7m2?e=expired");
+    await p.getByText("This QR code has expired").waitFor({ timeout: 20_000 });
+    await shot(p, "12-viewer-expired", w);
+    await p.goto("/s/w9rd");
+    await p.waitForTimeout(1500);
+    await shot(p, "13-viewer-waiting", w);
+    await p.goto("/s/hall-pc?diag=1");
+    await p.waitForTimeout(1500);
+    await shot(p, "14-viewer-connecting-diagnostics", w);
+    await p.goto(`/display/hall-pc#${DISPLAY_KEY}`);
+    await p.getByText("Watch on your phone").waitFor({ timeout: 20_000 });
+    await shot(p, "15-entrance-display", w);
+    await ctx.close();
+  });
+}

@@ -1,0 +1,229 @@
+import {
+  type RemoteParticipant,
+  type RemoteTrack,
+  type RemoteTrackPublication,
+  type RemoteVideoTrack,
+  Room,
+  RoomEvent,
+  Track,
+} from "livekit-client";
+
+/**
+ * Plays one source of a LiveKit room into two stacked <video> elements. Switching source subscribes the new
+ * source into the hidden element, swaps on its first frame, then drops the old one: no black gap.
+ * adaptiveStream lets the SFU pick the simulcast layer per viewer from bandwidth and the element's size.
+ */
+export class RoomPlayer {
+  readonly room: Room;
+  #videos: [HTMLVideoElement, HTMLVideoElement];
+  #active = 0;
+  #want: string | null = null;
+  #current: { identity: string; pub: RemoteTrackPublication; track: RemoteVideoTrack } | null = null;
+  #pending: string | null = null;
+  #onChange: () => void;
+  firstFrameAt: number | null = null;
+  startedAt = performance.now();
+
+  constructor(videos: [HTMLVideoElement, HTMLVideoElement], onChange: () => void) {
+    this.#videos = videos;
+    this.#onChange = onChange;
+    this.room = new Room({ adaptiveStream: true, dynacast: false, disconnectOnPageLeave: true });
+    const kick = () => void this.#ensure();
+    this.room
+      .on(RoomEvent.ParticipantConnected, kick)
+      .on(RoomEvent.TrackPublished, kick)
+      .on(RoomEvent.TrackUnpublished, kick)
+      .on(RoomEvent.ParticipantDisconnected, kick)
+      .on(RoomEvent.Reconnected, kick);
+  }
+
+  get activeIndex() {
+    return this.#active;
+  }
+
+  get track(): RemoteVideoTrack | null {
+    return this.#current?.track ?? null;
+  }
+
+  get identity(): string | null {
+    return this.#current?.identity ?? null;
+  }
+
+  async connect(url: string, token: string) {
+    this.startedAt = performance.now();
+    await this.room.connect(url, token, { autoSubscribe: false });
+    await this.#ensure();
+  }
+
+  /** Which participant (source identity) to show. */
+  show(identity: string) {
+    this.#want = identity;
+    void this.#ensure();
+  }
+
+  #videoPub(p: RemoteParticipant | undefined): RemoteTrackPublication | undefined {
+    if (!p) return undefined;
+    return [...p.videoTrackPublications.values()].find((pub) => pub.kind === Track.Kind.Video);
+  }
+
+  async #ensure() {
+    const want = this.#want;
+    if (!want || this.room.state !== "connected") return;
+    if (this.#current?.identity === want && this.#current.pub.isSubscribed) return;
+    if (this.#pending === want) return;
+    const pub = this.#videoPub(this.room.remoteParticipants.get(want));
+    if (!pub) return; // not published yet; TrackPublished will call us again
+    this.#pending = want;
+    try {
+      const track = await this.#subscribe(pub, 15_000);
+      if (this.#want !== want) {
+        pub.setSubscribed(false);
+        return;
+      }
+      const target = this.#current ? 1 - this.#active : this.#active;
+      const el = this.#videos[target]!;
+      track.attach(el);
+      el.muted = this.#videos[this.#active]!.muted;
+      await firstFrame(el, 10_000);
+      const old = this.#current;
+      this.#current = { identity: want, pub, track };
+      this.#active = target;
+      if (this.firstFrameAt === null) this.firstFrameAt = performance.now() - this.startedAt;
+      if (old && old.pub !== pub) {
+        old.track.detach(this.#videos[1 - target]!);
+        old.pub.setSubscribed(false);
+      }
+      this.#onChange();
+    } catch {
+      // try again on the next event / state update
+    } finally {
+      this.#pending = null;
+    }
+  }
+
+  #subscribe(pub: RemoteTrackPublication, timeoutMs: number): Promise<RemoteVideoTrack> {
+    if (pub.isSubscribed && pub.track) return Promise.resolve(pub.track as RemoteVideoTrack);
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        this.room.off(RoomEvent.TrackSubscribed, on);
+        reject(new Error("subscribe timeout"));
+      }, timeoutMs);
+      const on = (track: RemoteTrack, p: RemoteTrackPublication) => {
+        if (p !== pub) return;
+        clearTimeout(t);
+        this.room.off(RoomEvent.TrackSubscribed, on);
+        resolve(track as RemoteVideoTrack);
+      };
+      this.room.on(RoomEvent.TrackSubscribed, on);
+      pub.setSubscribed(true);
+    });
+  }
+
+  /** Re-subscribes the current source (stall recovery). */
+  refresh() {
+    const cur = this.#current;
+    if (!cur) return;
+    cur.pub.setSubscribed(false);
+    this.#current = null;
+    setTimeout(() => void this.#ensure(), 300);
+  }
+
+  async disconnect() {
+    this.#current = null;
+    await this.room.disconnect();
+  }
+}
+
+function firstFrame(video: HTMLVideoElement, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("no video")), timeoutMs);
+    const done = () => {
+      clearTimeout(t);
+      resolve();
+    };
+    void video.play().catch(() => undefined);
+    const v = video as HTMLVideoElement & { requestVideoFrameCallback?: HTMLVideoElement["requestVideoFrameCallback"] };
+    if (typeof v.requestVideoFrameCallback === "function") v.requestVideoFrameCallback(() => done());
+    else video.addEventListener("playing", done, { once: true });
+  });
+}
+
+export interface PlayerStats {
+  fps: number | null;
+  kbps: number | null;
+  jitterMs: number | null;
+  lossPct: number | null;
+  rttMs: number | null;
+  jitterBufferMs: number | null;
+  framesDecoded: number;
+  framesDropped: number;
+  freezes: number;
+  width: number | null;
+  height: number | null;
+  codec: string | null;
+  /** simulcast layer the SFU sends this viewer: f (full), h (half), q (quarter), from the decoded size */
+  layer: string | null;
+}
+
+export function layerOf(width: number | null, height: number | null): string | null {
+  if (!width || !height) return null;
+  const short = Math.min(width, height);
+  return short >= 900 ? "f" : short >= 540 ? "h" : "q";
+}
+
+/** Turns successive inbound-rtp stats into rates. */
+export class StatsSampler {
+  #prev: { t: number; bytes: number; lost: number; recv: number; jbDelay: number; jbCount: number } | null = null;
+
+  sample(report: RTCStatsReport | undefined): PlayerStats | null {
+    if (!report) return null;
+    let inbound: Record<string, number | string | undefined> | undefined;
+    let rtt: number | null = null;
+    const codecs = new Map<string, string>();
+    report.forEach((s: Record<string, unknown>) => {
+      if (s.type === "inbound-rtp" && s.kind === "video") inbound = s as Record<string, number | string | undefined>;
+      if (s.type === "candidate-pair" && s.nominated && typeof s.currentRoundTripTime === "number") {
+        rtt = s.currentRoundTripTime * 1000;
+      }
+      if (s.type === "codec" && typeof s.id === "string" && typeof s.mimeType === "string") codecs.set(s.id, s.mimeType);
+    });
+    if (!inbound) return null;
+    const num = (k: string) => (typeof inbound![k] === "number" ? (inbound![k] as number) : 0);
+    const cur = {
+      t: performance.now(),
+      bytes: num("bytesReceived"),
+      lost: num("packetsLost"),
+      recv: num("packetsReceived"),
+      jbDelay: num("jitterBufferDelay"),
+      jbCount: num("jitterBufferEmittedCount"),
+    };
+    const p = this.#prev;
+    this.#prev = cur;
+    const dt = p ? (cur.t - p.t) / 1000 : 0;
+    const dLost = p ? cur.lost - p.lost : 0;
+    const dRecv = p ? cur.recv - p.recv : 0;
+    const dJb = p ? cur.jbCount - p.jbCount : 0;
+    const codecId = typeof inbound.codecId === "string" ? inbound.codecId : "";
+    const width = typeof inbound.frameWidth === "number" ? inbound.frameWidth : null;
+    const height = typeof inbound.frameHeight === "number" ? inbound.frameHeight : null;
+    return {
+      fps: typeof inbound.framesPerSecond === "number" ? inbound.framesPerSecond : null,
+      kbps: p && dt > 0 && cur.bytes >= p.bytes ? Math.round(((cur.bytes - p.bytes) * 8) / 1000 / dt) : null,
+      jitterMs: typeof inbound.jitter === "number" ? Math.round(inbound.jitter * 1000 * 10) / 10 : null,
+      lossPct: p && dLost + dRecv > 0 ? Math.round((Math.max(0, dLost) / (dLost + dRecv)) * 1000) / 10 : p ? 0 : null,
+      rttMs: rtt === null ? null : Math.round(rtt),
+      jitterBufferMs: p && dJb > 0 ? Math.round(((cur.jbDelay - p.jbDelay) / dJb) * 1000) : null,
+      framesDecoded: num("framesDecoded"),
+      framesDropped: num("framesDropped"),
+      freezes: num("freezeCount"),
+      width,
+      height,
+      codec: codecs.get(codecId)?.replace(/^video\//, "") ?? null,
+      layer: layerOf(width, height),
+    };
+  }
+
+  reset() {
+    this.#prev = null;
+  }
+}
