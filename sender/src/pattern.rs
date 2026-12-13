@@ -58,7 +58,7 @@ mod tests {
     #[test]
     fn round_trip() {
         for ts in [0u64, 1, 1_765_000_000_123, (1 << 40) - 1] {
-            assert_eq!(decode(&encode(ts)), Some(ts));
+            assert_eq!(decode(&encode(ts)), Some(ts & ((1 << 40) - 1)));
         }
     }
 

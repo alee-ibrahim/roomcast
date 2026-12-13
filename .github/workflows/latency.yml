@@ -69,7 +69,7 @@ jobs:
       - name: Stack logs
         if: always()
         working-directory: tests/latency
-        run: mkdir -p ../../latency-results && docker compose logs --no-color --tail 300 > ../../latency-results/stack.log 2>&1 || true
+        run: mkdir -p ../../latency-results && docker compose logs --no-color --tail 3000 > ../../latency-results/stack.log 2>&1 || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

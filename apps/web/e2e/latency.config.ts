@@ -15,6 +15,9 @@ export default defineConfig({
     launchOptions: {
       args: [
         "--autoplay-policy=no-user-gesture-required",
+        // Real IP host candidates (no mDNS names the SFU cannot resolve) and loopback allowed: all on one machine.
+        "--disable-features=WebRtcHideLocalIpsWithMdns",
+        "--allow-loopback-in-peer-connection",
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",
         "--disable-backgrounding-occluded-windows",
