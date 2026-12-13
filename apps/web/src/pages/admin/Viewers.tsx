@@ -82,7 +82,7 @@ export function ViewersPage() {
                   <TableHead className="text-right">Latency</TableHead>
                   <TableHead className="text-right">Loss</TableHead>
                   <TableHead className="text-right">Bitrate</TableHead>
-                  <TableHead className="hidden lg:table-cell">Since</TableHead>
+                  <TableHead className="hidden xl:table-cell">Since</TableHead>
                   <TableHead className="w-12 pr-4" />
                 </TableRow>
               </TableHeader>
@@ -102,7 +102,7 @@ export function ViewersPage() {
                     <TableCell className="text-right tabular-nums">{ms(v.stats.latencyMs)}</TableCell>
                     <TableCell className="text-right tabular-nums">{pct(v.stats.lossPct)}</TableCell>
                     <TableCell className="text-right tabular-nums">{kbps(v.stats.kbps)}</TableCell>
-                    <TableCell className="hidden text-muted-foreground lg:table-cell">{timeAgo(v.firstSeenAt)}</TableCell>
+                    <TableCell className="hidden text-muted-foreground xl:table-cell">{timeAgo(v.firstSeenAt)}</TableCell>
                     <TableCell className="pr-4">
                       <Button variant="ghost" size="icon-sm" aria-label="Disconnect viewer" onClick={() => revoke(v)}>
                         <XIcon />

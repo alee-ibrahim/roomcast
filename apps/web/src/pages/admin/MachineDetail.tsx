@@ -67,7 +67,7 @@ function ViewerList({ viewers, onRemove }: { viewers: Viewer[]; onRemove: (v: Vi
               <TableHead className="text-right">Latency</TableHead>
               <TableHead className="text-right">Loss</TableHead>
               <TableHead className="text-right">Bitrate</TableHead>
-              <TableHead className="hidden lg:table-cell">Since</TableHead>
+              <TableHead className="hidden 2xl:table-cell">Since</TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -82,7 +82,7 @@ function ViewerList({ viewers, onRemove }: { viewers: Viewer[]; onRemove: (v: Vi
                 <TableCell className="text-right tabular-nums">{ms(v.stats.latencyMs)}</TableCell>
                 <TableCell className="text-right tabular-nums">{pct(v.stats.lossPct)}</TableCell>
                 <TableCell className="text-right tabular-nums">{kbps(v.stats.kbps)}</TableCell>
-                <TableCell className="hidden text-muted-foreground lg:table-cell">{timeAgo(v.firstSeenAt)}</TableCell>
+                <TableCell className="hidden text-muted-foreground 2xl:table-cell">{timeAgo(v.firstSeenAt)}</TableCell>
                 <TableCell>
                   <Button variant="ghost" size="icon-sm" aria-label="Disconnect viewer" onClick={() => onRemove(v)}>
                     <XIcon />
@@ -123,8 +123,8 @@ export function MachineDetailPage() {
     return (
       <AdminShell crumb="…">
         <Skeleton className="h-12 w-64" />
-        <div className="grid gap-3 lg:grid-cols-3">
-          <Skeleton className="h-64 lg:col-span-2" />
+        <div className="grid gap-3 xl:grid-cols-3">
+          <Skeleton className="h-64 xl:col-span-2" />
           <Skeleton className="h-64" />
         </div>
       </AdminShell>
@@ -180,8 +180,8 @@ export function MachineDetailPage() {
         }
       />
 
-      <div className="grid min-w-0 gap-3 lg:grid-cols-3 lg:gap-4">
-        <div className="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:gap-4">
+      <div className="grid min-w-0 gap-3 lg:gap-4 xl:grid-cols-3">
+        <div className="flex min-w-0 flex-col gap-3 lg:gap-4 xl:col-span-2">
           <Card size="sm">
             <CardHeader>
               <CardTitle>Setup</CardTitle>
