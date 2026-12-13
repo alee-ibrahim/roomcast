@@ -33,9 +33,9 @@ export class WhepSession {
     this.pc.addTransceiver("audio", { direction: "recvonly" });
     this.pc.addEventListener("track", (ev) => {
       // Lowest latency: ask the jitter buffer to hold as little as possible.
-      const r = ev.receiver as RTCRtpReceiver & { jitterBufferTarget?: number | null; playoutDelayHint?: number };
+      const r = ev.receiver as unknown as { jitterBufferTarget?: number | null; playoutDelayHint?: number };
       try {
-        if ("jitterBufferTarget" in r) r.jitterBufferTarget = 0;
+        if (Object.prototype.hasOwnProperty.call(Object.getPrototypeOf(r), "jitterBufferTarget")) r.jitterBufferTarget = 0;
         else r.playoutDelayHint = 0;
       } catch {
         // not supported
@@ -69,7 +69,8 @@ export class WhepSession {
     const markFirst = () => {
       if (this.firstFrameMs === null) this.firstFrameMs = performance.now() - this.startedAt;
     };
-    if ("requestVideoFrameCallback" in video) video.requestVideoFrameCallback(() => markFirst());
+    const v = video as HTMLVideoElement & { requestVideoFrameCallback?: HTMLVideoElement["requestVideoFrameCallback"] };
+    if (typeof v.requestVideoFrameCallback === "function") v.requestVideoFrameCallback(() => markFirst());
     else video.addEventListener("playing", markFirst, { once: true });
   }
 
@@ -82,7 +83,8 @@ export class WhepSession {
         clearTimeout(t);
         resolve();
       };
-      if ("requestVideoFrameCallback" in video) video.requestVideoFrameCallback(() => done());
+      const v = video as HTMLVideoElement & { requestVideoFrameCallback?: HTMLVideoElement["requestVideoFrameCallback"] };
+      if (typeof v.requestVideoFrameCallback === "function") v.requestVideoFrameCallback(() => done());
       else video.addEventListener("playing", done, { once: true });
     });
   }

@@ -112,7 +112,7 @@ export function authRoutes(deps: Deps) {
         expectedState: st.state,
         expectedNonce: st.nonce,
       });
-      const claims = tokens.claims() ?? {};
+      const claims: Record<string, unknown> = tokens.claims() ?? {};
       const email = String(claims.email ?? claims.preferred_username ?? claims.upn ?? "").toLowerCase();
       const name = String(claims.name ?? email);
       const groupsRaw = claims[cfg.OIDC_GROUPS_CLAIM];

@@ -68,7 +68,7 @@ export function drawBarcode(ctx: CanvasRenderingContext2D, w: number, h: number,
 
 /** Reads the strip from RGBA pixels of exactly the strip area (width × height). */
 export function readStrip(data: Uint8ClampedArray, width: number, height: number): number | null {
-  const cells = new Array<number>(CELLS);
+  const cells: number[] = Array.from({ length: CELLS }, () => 0);
   const cw = width / CELLS;
   const ys = [Math.floor(height * 0.35), Math.floor(height * 0.5), Math.floor(height * 0.65)];
   for (let i = 0; i < CELLS; i++) {
