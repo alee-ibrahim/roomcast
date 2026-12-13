@@ -1,12 +1,15 @@
-import { ActivityIcon, Loader2Icon, MonitorOffIcon, QrCodeIcon } from "lucide-react";
+import { ActivityIcon, Loader2Icon, Maximize2Icon, Minimize2Icon, MonitorOffIcon, QrCodeIcon, ZoomOutIcon } from "lucide-react";
 import { RoomEvent } from "livekit-client";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { STRIP, latencyFrom, readStrip } from "@/lib/barcode";
 import { syncClock } from "@/lib/clock";
 import { kbps, ms, pct } from "@/lib/format";
+import { useViewerFullscreen } from "@/lib/fullscreen";
 import { type PlayerStats, RoomPlayer, StatsSampler } from "@/lib/player";
+import { useZoomPan } from "@/lib/zoom";
 
 interface ChannelState {
   /** LiveKit room the picture is in */
@@ -78,7 +81,8 @@ async function join(code: string): Promise<JoinInfo> {
 
 /**
  * The phone page: joins, plays whatever the shared screen shows and recovers by itself forever (network changes, server
- * restarts, sender restarts). No buttons; the picture is muted video only.
+ * restarts, sender restarts). The picture is muted video only; pinch to zoom into small text, and a full-screen button
+ * that turns landscape sources sideways (orientation lock, or a CSS rotation where that is not available).
  */
 export function ViewerPage() {
   const { code: slug = "" } = useParams();
@@ -103,6 +107,31 @@ export function ViewerPage() {
   const taps = useRef<number[]>([]);
   const joinedRoom = useRef<string | null>(null);
   const [rejoin, setRejoin] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [landscape, setLandscape] = useState(true);
+  const fs = useViewerFullscreen(() => root.current, landscape);
+  const zp = useZoomPan(stage, fs.rotate);
+
+  // Source shape (for the landscape lock / rotation): follow the visible video's size.
+  useEffect(() => {
+    const v = (active === 0 ? videoA : videoB).current;
+    if (!v) return;
+    const update = () => {
+      if (v.videoWidth && v.videoHeight) setLandscape(v.videoWidth >= v.videoHeight);
+    };
+    update();
+    v.addEventListener("resize", update);
+    v.addEventListener("loadedmetadata", update);
+    return () => {
+      v.removeEventListener("resize", update);
+      v.removeEventListener("loadedmetadata", update);
+    };
+  }, [active, phase]);
+
+  // A new layout (rotation, full screen) starts unzoomed.
+  const { reset } = zp;
+  useEffect(() => reset(), [fs.rotate, fs.active, reset]);
 
   // 1. Join + connect, and reconnect forever with backoff.
   useEffect(() => {
@@ -312,6 +341,7 @@ export function ViewerPage() {
   }, [chrome, phase]);
 
   const onTap = () => {
+    if (zp.consumeMoved()) return;
     setChrome(true);
     const now = Date.now();
     taps.current = [...taps.current.filter((t) => now - t < 600), now];
@@ -325,90 +355,136 @@ export function ViewerPage() {
   const showMessage = phase === "error";
 
   return (
-    <div className="dark fixed inset-0 overflow-hidden bg-black text-foreground select-none" onClick={onTap}>
-      {[videoA, videoB].map((ref, i) => (
-        <video
-          key={i}
-          ref={ref}
-          className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-200 ${
-            phase === "playing" && active === i ? "opacity-100" : "opacity-0"
-          }`}
-          autoPlay
-          playsInline
-          muted
-        />
-      ))}
-
-      {!showMessage && (
+    <div ref={root} className="dark fixed inset-0 overflow-hidden bg-black text-foreground select-none" onClick={onTap}>
+      <div
+        ref={stage}
+        className={`absolute touch-none overflow-hidden ${fs.rotate ? "" : "inset-0"}`}
+        style={
+          fs.rotate
+            ? { top: 0, left: fs.size.w, width: fs.size.h, height: fs.size.w, transform: "rotate(90deg)", transformOrigin: "0 0" }
+            : undefined
+        }
+        {...zp.handlers}
+      >
         <div
-          className={`absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 transition-opacity duration-300 ${
-            chrome || phase !== "playing" ? "opacity-100" : "pointer-events-none opacity-0"
-          }`}
+          className="absolute inset-0"
+          style={{ transform: `translate(${zp.zoom.x}px, ${zp.zoom.y}px) scale(${zp.zoom.scale})`, transformOrigin: "0 0" }}
         >
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-white">{info?.channel.name ?? "roomcast"}</p>
-            {live?.source && live.source !== slug && <p className="text-xs text-white/60">showing {live.source}</p>}
+          {[videoA, videoB].map((ref, i) => (
+            <video
+              key={i}
+              ref={ref}
+              className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-200 ${
+                phase === "playing" && active === i ? "opacity-100" : "opacity-0"
+              }`}
+              autoPlay
+              playsInline
+              muted
+            />
+          ))}
+        </div>
+
+        {!showMessage && (
+          <div
+            className={`absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 transition-opacity duration-300 ${
+              chrome || phase !== "playing" ? "opacity-100" : "pointer-events-none opacity-0"
+            }`}
+          >
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-white">{info?.channel.name ?? "roomcast"}</p>
+              {live?.source && live.source !== slug && <p className="text-xs text-white/60">showing {live.source}</p>}
+            </div>
+            {phase === "playing" ? (
+              <Badge className="gap-1 bg-red-600 text-white">
+                <span className="size-1.5 animate-pulse rounded-full bg-white" />
+                LIVE
+              </Badge>
+            ) : (
+              <Badge variant="secondary">{phase === "waiting" ? "Offline" : "Connecting"}</Badge>
+            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11 text-white hover:bg-white/15 hover:text-white"
+              aria-label={fs.active ? "Exit full screen" : "Full screen"}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setChrome(true);
+                void (fs.active ? fs.exit() : fs.enter());
+              }}
+            >
+              {fs.active ? <Minimize2Icon className="size-5" /> : <Maximize2Icon className="size-5" />}
+            </Button>
           </div>
-          {phase === "playing" ? (
-            <Badge className="gap-1 bg-red-600 text-white">
-              <span className="size-1.5 animate-pulse rounded-full bg-white" />
-              LIVE
-            </Badge>
-          ) : (
-            <Badge variant="secondary">{phase === "waiting" ? "Offline" : "Connecting"}</Badge>
-          )}
-        </div>
-      )}
+        )}
 
-      {(phase === "loading" || phase === "connecting" || phase === "waiting") && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-          {phase === "waiting" ? (
-            <>
-              <MonitorOffIcon className="size-8 text-white/50" />
-              <p className="text-base font-medium text-white">Waiting for the screen to be shared</p>
-              <p className="max-w-xs text-sm text-white/60">The picture appears here by itself as soon as the screen is shared.</p>
-            </>
-          ) : (
-            <>
-              <Loader2Icon className="size-8 animate-spin text-white/60" />
-              <p className="text-sm text-white/70">Connecting…</p>
-            </>
-          )}
-        </div>
-      )}
+        {(phase === "loading" || phase === "connecting" || phase === "waiting") && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+            {phase === "waiting" ? (
+              <>
+                <MonitorOffIcon className="size-8 text-white/50" />
+                <p className="text-base font-medium text-white">Waiting for the screen to be shared</p>
+                <p className="max-w-xs text-sm text-white/60">The picture appears here by itself as soon as the screen is shared.</p>
+              </>
+            ) : (
+              <>
+                <Loader2Icon className="size-8 animate-spin text-white/60" />
+                <p className="text-sm text-white/70">Connecting…</p>
+              </>
+            )}
+          </div>
+        )}
 
-      {showMessage && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-          <QrCodeIcon className="size-10 text-white/60" />
-          <h1 className="text-lg font-semibold text-white">{err.title}</h1>
-          <p className="max-w-xs text-sm text-white/60">{err.body}</p>
-        </div>
-      )}
+        {showMessage && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+            <QrCodeIcon className="size-10 text-white/60" />
+            <h1 className="text-lg font-semibold text-white">{err.title}</h1>
+            <p className="max-w-xs text-sm text-white/60">{err.body}</p>
+          </div>
+        )}
 
-      {diag && !showMessage && (
-        <div
-          className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 w-56 rounded-lg bg-black/75 p-3 font-mono text-[11px] leading-5 text-white shadow-lg backdrop-blur"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <p className="mb-1 flex items-center gap-1.5 font-sans text-xs font-semibold">
-            <ActivityIcon className="size-3.5" /> Diagnostics
-          </p>
-          <Row k="glass-to-glass" v={latency === null ? "no pattern" : ms(latency)} />
-          <Row k="startup" v={ms(player.current?.firstFrameAt)} />
-          <Row k="layer" v={stats?.layer ? { f: "full", h: "medium", q: "low" }[stats.layer] ?? stats.layer : "–"} />
-          <Row k="video" v={stats?.width ? `${stats.width}×${stats.height} ${stats.codec ?? ""}` : "–"} />
-          <Row k="fps" v={stats?.fps?.toFixed(0) ?? "–"} />
-          <Row k="bitrate" v={kbps(stats?.kbps)} />
-          <Row k="rtt" v={ms(stats?.rttMs)} />
-          <Row k="jitter" v={ms(stats?.jitterMs)} />
-          <Row k="jitter buffer" v={ms(stats?.jitterBufferMs)} />
-          <Row k="loss" v={pct(stats?.lossPct)} />
-          <Row k="decoded / dropped" v={`${stats?.framesDecoded ?? 0} / ${stats?.framesDropped ?? 0}`} />
-          <Row k="freezes" v={String(stats?.freezes ?? 0)} />
-          <Row k="reconnects" v={String(reconnects.current)} />
-          <Row k="clock offset" v={ms(clockOffset.current)} />
-        </div>
-      )}
+        {diag && !showMessage && (
+          <div
+            className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 w-56 rounded-lg bg-black/75 p-3 font-mono text-[11px] leading-5 text-white shadow-lg backdrop-blur"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="mb-1 flex items-center gap-1.5 font-sans text-xs font-semibold">
+              <ActivityIcon className="size-3.5" /> Diagnostics
+            </p>
+            <Row k="glass-to-glass" v={latency === null ? "no pattern" : ms(latency)} />
+            <Row k="startup" v={ms(player.current?.firstFrameAt)} />
+            <Row k="layer" v={stats?.layer ? { f: "full", h: "medium", q: "low" }[stats.layer] ?? stats.layer : "–"} />
+            <Row k="video" v={stats?.width ? `${stats.width}×${stats.height} ${stats.codec ?? ""}` : "–"} />
+            <Row k="fps" v={stats?.fps?.toFixed(0) ?? "–"} />
+            <Row k="bitrate" v={kbps(stats?.kbps)} />
+            <Row k="rtt" v={ms(stats?.rttMs)} />
+            <Row k="jitter" v={ms(stats?.jitterMs)} />
+            <Row k="jitter buffer" v={ms(stats?.jitterBufferMs)} />
+            <Row k="loss" v={pct(stats?.lossPct)} />
+            <Row k="decoded / dropped" v={`${stats?.framesDecoded ?? 0} / ${stats?.framesDropped ?? 0}`} />
+            <Row k="freezes" v={String(stats?.freezes ?? 0)} />
+            <Row k="reconnects" v={String(reconnects.current)} />
+            <Row k="clock offset" v={ms(clockOffset.current)} />
+          </div>
+        )}
+
+        {zp.zoom.scale > 1.01 && !showMessage && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="absolute right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] h-11 gap-1.5 bg-black/70 text-white backdrop-blur hover:bg-black/80"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              zp.reset();
+            }}
+          >
+            <ZoomOutIcon className="size-4" /> {zp.zoom.scale.toFixed(1)}× · Reset
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
