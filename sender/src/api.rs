@@ -40,11 +40,17 @@ pub struct QrInfo {
     pub expires_in: Option<u64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct UpdatePolicy {
     pub channel: String,
     pub hold: bool,
     pub pin: Option<String>,
+    /// Always-on machines: apply a staged update after this many minutes without viewers (None = never by viewers)
+    #[serde(default, rename = "idleMinutes")]
+    pub idle_minutes: Option<u32>,
+    /// ...or inside this nightly window, local time, "HH:MM-HH:MM" (None = no window)
+    #[serde(default)]
+    pub window: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

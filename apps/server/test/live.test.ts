@@ -107,6 +107,8 @@ describe("rolling-QR sessions have no fixed lifetime", () => {
     update_channel: "stable" as const,
     update_hold: false,
     update_pin: null,
+    update_idle_minutes: null,
+    update_window: null,
     stats: null,
     stats_at: null,
   };

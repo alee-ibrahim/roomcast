@@ -7,6 +7,7 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CreateMutexW, GetCurrentProcess, SetPriorityClass,
 };
@@ -20,6 +21,12 @@ use windows::core::{HSTRING, Interface, PCWSTR, w};
 // Only used to remove the autostart value of earlier builds.
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("roomcast-sender");
+
+/// Minutes since local midnight (for the nightly update window).
+pub fn local_minute_of_day() -> u32 {
+    let t = unsafe { GetLocalTime() };
+    u32::from(t.wHour) * 60 + u32::from(t.wMinute)
+}
 
 pub fn install_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);

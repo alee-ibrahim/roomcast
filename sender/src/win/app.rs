@@ -369,6 +369,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let mut overlay_area: Option<RECT> = None;
     let mut applying: Option<JoinHandle<Result<bool>>> = None;
     let mut reported_healthy = false;
+    // Since when nobody watches this machine (for applying updates on always-on machines).
+    let mut unwatched_since: Option<Instant> = None;
     let mut last_label = String::new();
     let mut last_color = [0u8; 3];
     let mut ticks: u64 = 0;
@@ -570,11 +572,28 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         }
 
         // Apply a staged update only while nothing is on screen from this machine (not sharing, or not shown).
+        // Always-on machines are always live: they also apply after N minutes without viewers or inside the nightly
+        // window (the server sends both; the admin can override them per machine).
+        if let Some(d) = &device {
+            if d.viewers > 0 {
+                unwatched_since = None;
+            } else if unwatched_since.is_none() {
+                unwatched_since = Some(Instant::now());
+            }
+        }
         let idle = stream.is_none() || device.as_ref().is_some_and(|d| !d.is_live);
-        if applying.is_none() && idle && (device.is_some() || stream.is_none()) {
+        let window_ok = always_on
+            && device.as_ref().and_then(|d| d.update.as_ref()).is_some_and(|p| {
+                updater::may_apply_while_live(p, unwatched_since.map(|t| t.elapsed()), system::local_minute_of_day())
+            });
+        if applying.is_none() && (idle || window_ok) && (device.is_some() || stream.is_none()) {
             let ready = staged.lock().ok().and_then(|g| g.clone());
             if let Some(s) = ready {
-                tracing::info!("applying update {} (not live)", s.version);
+                tracing::info!(
+                    "applying update {} ({})",
+                    s.version,
+                    if idle { "not live" } else { "unwatched or update window" }
+                );
                 status_item.set_text(format!("Updating to {}…", s.version));
                 stop_stream(stream.take());
                 qr = None;

@@ -84,6 +84,8 @@ export interface MachineRow {
   update_channel: "stable" | "beta";
   update_hold: boolean;
   update_pin: string | null;
+  update_idle_minutes: number | null;
+  update_window: string | null;
   stats: SenderStats | null;
   stats_at: Date | null;
 }
