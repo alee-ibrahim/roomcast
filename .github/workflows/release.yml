@@ -64,6 +64,8 @@ jobs:
         shell: bash
     env:
       MINISIGN_VERSION: "2.0.1"
+      # SHA-256 of minisign-2.0.1-win64.zip from github.com/jedisct1/minisign/releases (pinned; checked before use)
+      MINISIGN_ZIP_SHA256: c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9
     steps:
       - uses: actions/checkout@v7
         with:
@@ -82,16 +84,26 @@ jobs:
       - name: Build
         working-directory: sender
         run: cargo build --release --locked
+      - name: Get minisign (pinned checksum)
+        # Git Bash on windows-latest has no unzip: download and extract with PowerShell.
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\minisign.zip"
+          Invoke-WebRequest -Uri "https://github.com/jedisct1/minisign/releases/download/$env:MINISIGN_VERSION/minisign-$env:MINISIGN_VERSION-win64.zip" -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:MINISIGN_ZIP_SHA256) { throw "minisign zip checksum mismatch: $hash" }
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\minisign" -Force
+          $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\minisign" -Filter minisign.exe | Where-Object { $_.FullName -match 'x86_64' } | Select-Object -First 1
+          if (-not $exe) { throw "minisign.exe not found in the archive" }
+          "MINISIGN_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Sign (minisign)
         env:
           SENDER_SIGNING_KEY: ${{ secrets.SENDER_SIGNING_KEY }}
         run: |
           set -euo pipefail
           [ -n "$SENDER_SIGNING_KEY" ] || { echo "secret SENDER_SIGNING_KEY is missing"; exit 1; }
-          mkdir -p dist tools
-          curl -fsSL -o tools/minisign.zip "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-win64.zip"
-          (cd tools && unzip -q minisign.zip)
-          MS=$(find tools -path '*x86_64*' -name minisign.exe | head -1)
+          mkdir -p dist
+          MS="$(cygpath -u "$MINISIGN_EXE")"
           cp sender/target/release/roomcast-sender.exe dist/
           umask 077
           printf '%s\n' "$SENDER_SIGNING_KEY" > "$RUNNER_TEMP/sender.key"
