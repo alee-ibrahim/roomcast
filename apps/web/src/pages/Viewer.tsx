@@ -420,7 +420,7 @@ export function ViewerPage() {
         )}
 
         {(phase === "loading" || phase === "connecting" || phase === "waiting") && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
             {phase === "waiting" ? (
               <>
                 <MonitorOffIcon className="size-8 text-white/50" />
@@ -437,7 +437,7 @@ export function ViewerPage() {
         )}
 
         {showMessage && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <QrCodeIcon className="size-10 text-white/60" />
             <h1 className="text-lg font-semibold text-white">{err.title}</h1>
             <p className="max-w-xs text-sm text-white/60">{err.body}</p>
