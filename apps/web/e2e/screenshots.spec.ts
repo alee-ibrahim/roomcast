@@ -96,6 +96,17 @@ for (const w of WIDTHS) {
     await p.goto("/s/hall-pc?diag=1");
     await p.waitForTimeout(1500);
     await shot(p, "14-viewer-connecting-diagnostics", w);
+    // Zoomed in (wheel here; pinch on phones) with the reset pill, then full screen (rotated on upright phones).
+    await p.goto("/s/hall-pc");
+    await p.waitForTimeout(1000);
+    await p.mouse.move(w / 2, height(w) / 2);
+    await p.mouse.wheel(0, -400);
+    await p.getByText("× · Reset").waitFor({ timeout: 20_000 });
+    await shot(p, "16-viewer-zoomed", w);
+    await p.getByRole("button", { name: "Full screen" }).click();
+    await p.getByRole("button", { name: "Exit full screen" }).waitFor({ timeout: 20_000 });
+    await shot(p, "17-viewer-fullscreen", w);
+    await p.getByRole("button", { name: "Exit full screen" }).click();
     await p.goto(`/display/hall-pc#${DISPLAY_KEY}`);
     await p.getByText("Watch on your phone").waitFor({ timeout: 20_000 });
     await shot(p, "15-entrance-display", w);
