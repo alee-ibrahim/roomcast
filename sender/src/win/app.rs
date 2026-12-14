@@ -1,24 +1,33 @@
-//! Tray app, the main UI. One Win32 message loop (tray + overlays) and worker threads for streaming, heartbeat and
-//! updates. Two modes, set per machine in the admin:
-//!  - presenter: Share (a screen, a region or a window) / Stop sharing, LIVE indicator with the viewer count, the
-//!    machine's link and QR (copy, or show on screen, never in the stream);
+//! Tray app, the main UI. One Win32 message loop (tray, LIVE pill, QR window) and worker threads for streaming,
+//! heartbeat and updates. Two modes, set per machine in the admin:
+//!  - presenter: Share screen / a window, Stop sharing, LIVE indicator with the viewer count; follows a PowerPoint
+//!    slideshow to its screen while it runs;
 //!  - always-on (auto): shares its configured display all the time (fixed installs such as an LED wall PC).
+//!
+//! Both: "Show QR code" (a normal window), "Copy viewer link", new link / disconnect everyone,
+//! Windows notifications for key events. Left-click on the icon opens the QR window (or the setup on first run).
 
+use super::card::CardInfo;
 use super::displays::{self, AppWindow};
-use super::overlay::{self, LivePill, PatternOverlay, QrOverlay};
+use super::overlay::{self, LivePill, PatternOverlay};
 use super::pipeline::{self, Shared, Status, Target};
-use super::system;
+use super::qrwindow::{self, QrWindow};
+use super::{notify, setup, system};
 use crate::api::{self, DeviceConfig, VERSION};
 use crate::config::{self, Config};
 use crate::screens::{self, Choice, Screen};
 use crate::updater::{self, Staged};
 use anyhow::{Result, anyhow};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::menu::{
+    CheckMenuItem, Icon as MenuIcon, IconMenuItem, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem,
+    Submenu,
+};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_FULL, MFStartup};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -110,7 +119,74 @@ fn icon(dot: [u8; 3]) -> Option<Icon> {
     Icon::from_rgba(px, N as u32, N as u32).ok()
 }
 
-/// Screen area being shared (for the overlays).
+/// Small menu icons (16 px), drawn in code.
+#[derive(Clone, Copy)]
+enum Glyph {
+    Dot([u8; 3]),
+    Stop,
+    Qr,
+    Copy,
+}
+
+fn glyph(g: Glyph) -> Option<MenuIcon> {
+    const N: usize = 16;
+    let mut px = vec![0u8; N * N * 4];
+    let grey = [100, 116, 139, 255];
+    let mut put = |x: usize, y: usize, c: [u8; 4]| {
+        if x < N && y < N {
+            let o = (y * N + x) * 4;
+            px[o..o + 4].copy_from_slice(&c);
+        }
+    };
+    match g {
+        Glyph::Dot(c) => {
+            for y in 0..N {
+                for x in 0..N {
+                    let (dx, dy) = (x as i32 * 2 - 15, y as i32 * 2 - 15);
+                    if dx * dx + dy * dy <= 100 {
+                        put(x, y, [c[0], c[1], c[2], 255]);
+                    }
+                }
+            }
+        }
+        Glyph::Stop => {
+            for y in 3..13 {
+                for x in 3..13 {
+                    put(x, y, [220, 38, 38, 255]);
+                }
+            }
+        }
+        Glyph::Qr => {
+            // Three finder squares and a few modules.
+            for (ox, oy) in [(1, 1), (10, 1), (1, 10)] {
+                for y in 0..5 {
+                    for x in 0..5 {
+                        if x == 0 || y == 0 || x == 4 || y == 4 || (x == 2 && y == 2) {
+                            put(ox + x, oy + y, grey);
+                        }
+                    }
+                }
+            }
+            for (x, y) in [(10, 10), (12, 10), (14, 12), (10, 13), (12, 14), (14, 14), (8, 8), (7, 3), (3, 7)] {
+                put(x, y, grey);
+                put(x + 1, y, grey);
+            }
+        }
+        Glyph::Copy => {
+            for i in 0..10 {
+                for (x, y) in [(5 + i, 1), (5 + i, 10), (5, 1 + i), (14, 1 + i)] {
+                    put(x, y, grey);
+                }
+                for (x, y) in [(1 + i, 5), (1 + i, 14), (1, 5 + i), (10, 5 + i)] {
+                    put(x, y, grey);
+                }
+            }
+        }
+    }
+    MenuIcon::from_rgba(px, N as u32, N as u32).ok()
+}
+
+/// Screen area being shared (for the LIVE pill and the measurement pattern).
 fn shared_area(cfg: &Config, target: &Target) -> Option<RECT> {
     match target {
         Target::Display { id, use_region, .. } => {
@@ -121,7 +197,7 @@ fn shared_area(cfg: &Config, target: &Target) -> Option<RECT> {
     }
 }
 
-fn try_enroll(cfg_path: &std::path::Path) -> Result<Option<Config>> {
+fn try_enroll(cfg_path: &Path) -> Result<Option<Config>> {
     let cfg = Config::load(cfg_path)?;
     if cfg.has_token() {
         return Ok(Some(cfg));
@@ -134,6 +210,56 @@ fn try_enroll(cfg_path: &std::path::Path) -> Result<Option<Config>> {
     Ok(Some(Config::load(cfg_path)?))
 }
 
+/// The setup window until the PC is enrolled (or the user cancels). The previous config is kept as sender.toml.bak.
+fn run_setup(cfg_path: &Path, first_error: Option<String>) -> Option<Config> {
+    let mut error = first_error;
+    let mut link = String::new();
+    loop {
+        let (s, name) = setup::run(error.as_deref(), &link)?;
+        link = s.server_url.clone();
+        if cfg_path.exists() {
+            let _ = std::fs::copy(cfg_path, cfg_path.with_extension("toml.bak"));
+        }
+        if let Some(parent) = cfg_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::write(cfg_path, s.config_text(Some(&name))) {
+            error = Some(format!("Cannot save the settings: {e}"));
+            continue;
+        }
+        match try_enroll(cfg_path) {
+            Ok(Some(c)) => {
+                notify::toast("roomcast is set up", &format!("This PC is connected to {}", c.server()));
+                return Some(c);
+            }
+            Ok(None) => return None,
+            Err(e) => {
+                tracing::warn!("setup: {e:#}");
+                error = Some(format!("Could not connect: {}", e.root_cause()));
+            }
+        }
+    }
+}
+
+/// The card (QR window) for what the server says this machine's link is now.
+fn card_info(d: &DeviceConfig) -> CardInfo {
+    let name = d.publish_into.as_ref().map(|t| t.name.as_str()).unwrap_or(&d.machine.name);
+    CardInfo::new(name, &d.qr.url, d.qr.base.as_deref(), d.qr.code.as_deref())
+}
+
+/// Brings the QR window to the front, or opens it.
+fn show_qr(window: &mut Option<QrWindow>, info: Option<&CardInfo>) {
+    match window.as_ref() {
+        Some(w) if w.is_open() => w.focus(),
+        _ => *window = info.and_then(QrWindow::open),
+    }
+}
+
+/// Menu label for a screen: "DELL U2723QE (main)".
+fn screen_label(s: &Screen) -> String {
+    format!("{}{}", s.name, if s.primary { " (main)" } else { "" })
+}
+
 pub fn run(updated_from: Option<String>) -> Result<()> {
     system::low_priority_and_dpi();
     let _instance = if updated_from.is_some() {
@@ -144,72 +270,97 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     };
     unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL)? };
     overlay::register_classes();
+    qrwindow::register_class();
+    notify::init();
     let launched = Instant::now();
 
+    // First run (no config, or no token / enrolment key yet): the setup window instead of a config file to edit.
     let cfg_path = config::path();
-    if Config::ensure_template(&cfg_path)? {
-        system::open(&cfg_path);
-    }
     let mut cfg: Option<Config> = match try_enroll(&cfg_path) {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("{e:#}");
-            None
+            let configured = Config::load(&cfg_path).is_ok();
+            run_setup(&cfg_path, configured.then(|| format!("Could not connect: {}", e.root_cause())))
         }
     };
     if let (Some(c), Ok(exe)) = (&cfg, std::env::current_exe()) {
         let _ = system::set_autostart(&exe, c.autostart);
     }
+    if let Some(from) = &updated_from {
+        notify::toast(&format!("roomcast updated to {VERSION}"), &format!("Updated from {from}."));
+    }
 
     // --- menu ---------------------------------------------------------------------------------------------
-    let menu = Menu::new();
-    let status_item = MenuItem::new("Starting…", false, None);
-    let link_item = MenuItem::new("", false, None);
-    let share_sub = Submenu::new("Share a screen", true);
+    let grey = [148, 163, 184];
+    let status_item = IconMenuItem::new("Starting…", false, glyph(Glyph::Dot(grey)), None);
+    let pin_item = MenuItem::new("", false, None);
+    let share_sub = Submenu::new("Share screen", true);
     let window_sub = Submenu::new("Share a window", true);
-    let follow_item =
-        CheckMenuItem::new("Follow slideshow", true, cfg.as_ref().is_none_or(|c| c.follow_slideshow), None);
-    let stop_item = MenuItem::new("Stop sharing", false, None);
-    let copy_item = MenuItem::new("Copy link", false, None);
-    let disconnect_item = MenuItem::new("Disconnect all viewers", false, None);
-    let disconnect_code_item = MenuItem::new("Disconnect all && new link", false, None);
-    let qr_item = CheckMenuItem::new("Show QR code on screen", true, cfg.as_ref().is_none_or(|c| c.qr_overlay), None);
+    let stop_item = IconMenuItem::new("Stop sharing", false, glyph(Glyph::Stop), None);
+    let pause_item = CheckMenuItem::new("Pause sharing", true, false, None);
+    let qr_item = IconMenuItem::new("Show QR code…", true, glyph(Glyph::Qr), None);
+    let copy_item = IconMenuItem::new("Copy viewer link", false, glyph(Glyph::Copy), None);
+    let new_link_item = MenuItem::new("New link (disconnects everyone)", false, None);
+    let disconnect_item = MenuItem::new("Disconnect everyone (same link)", false, None);
+    let more_sub = Submenu::new("More", true);
     let pattern_item = CheckMenuItem::new("Measurement pattern (latency test)", true, false, None);
-    let pause_item = CheckMenuItem::new("Pause (always-on)", false, false, None);
-    let config_item = MenuItem::new("Open config…", true, None);
-    let reload_item = MenuItem::new("Reload config", true, None);
     let autostart_item = CheckMenuItem::new("Start with Windows", true, system::autostart_enabled(), None);
-    let update_item = MenuItem::new(format!("Version {VERSION}: check for updates"), true, None);
+    let setup_item = MenuItem::new("Set up again (enrol link)…", true, None);
+    let config_item = MenuItem::new("Open config file", true, None);
+    let reload_item = MenuItem::new("Reload config", true, None);
     let log_item = MenuItem::new("Open log", true, None);
+    let update_item = MenuItem::new(format!("Version {VERSION}: check for updates"), true, None);
     let quit_item = MenuItem::new("Quit", true, None);
-    menu.append_items(&[
-        &status_item,
-        &link_item,
-        &PredefinedMenuItem::separator(),
-        &share_sub,
-        &window_sub,
-        &follow_item,
-        &stop_item,
-        &PredefinedMenuItem::separator(),
-        &copy_item,
-        &disconnect_item,
-        &disconnect_code_item,
-        &qr_item,
+    more_sub.append_items(&[
         &pattern_item,
-        &pause_item,
+        &autostart_item,
         &PredefinedMenuItem::separator(),
+        &setup_item,
         &config_item,
         &reload_item,
-        &autostart_item,
-        &update_item,
         &log_item,
         &PredefinedMenuItem::separator(),
-        &quit_item,
+        &update_item,
     ])?;
+    let menu = Menu::new();
+    // Grouped sections; presenters get Share / Stop, always-on machines Pause.
+    let layout = |always_on: bool| -> Result<()> {
+        while menu.remove_at(0).is_some() {}
+        let (sep1, sep2, sep3, sep4) = (
+            PredefinedMenuItem::separator(),
+            PredefinedMenuItem::separator(),
+            PredefinedMenuItem::separator(),
+            PredefinedMenuItem::separator(),
+        );
+        let mut items: Vec<&dyn IsMenuItem> = vec![&status_item, &pin_item, &sep1];
+        if always_on {
+            items.push(&pause_item);
+        } else {
+            items.extend([&share_sub as &dyn IsMenuItem, &window_sub, &stop_item]);
+        }
+        items.extend([
+            &sep2 as &dyn IsMenuItem,
+            &qr_item,
+            &copy_item,
+            &sep3,
+            &new_link_item,
+            &disconnect_item,
+            &sep4,
+            &more_sub,
+            &quit_item,
+        ]);
+        menu.append_items(&items)?;
+        Ok(())
+    };
+    let mut mode = cached_mode();
+    let mut laid_out_for = mode == "auto";
+    layout(laid_out_for)?;
     let tray: TrayIcon = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(menu.clone()))
+        .with_menu_on_left_click(false)
         .with_tooltip("roomcast")
-        .with_icon(icon([148, 163, 184]).ok_or_else(|| anyhow!("icon"))?)
+        .with_icon(icon(grey).ok_or_else(|| anyhow!("icon"))?)
         .build()?;
 
     // Share targets in the submenus (rebuilt every 10 s while not sharing).
@@ -226,7 +377,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         }
         let list = displays::list();
         for d in &list {
-            let item = MenuItem::new(d.screen().label(), true, None);
+            let item = MenuItem::new(screen_label(&d.screen()), true, None);
             let _ = share_sub.append(&item);
             share_items.push((item, Target::Display { id: d.id.clone(), name: d.friendly.clone(), use_region: false }));
         }
@@ -234,7 +385,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         if let Some(c) = cfg {
             if let (Some(r), Some(res)) = (c.region, screens::resolve(&Choice::Number(c.display), &connected)) {
                 let item = MenuItem::new(
-                    format!("Region of {} ({}×{}, from the config)", res.screen.name, r.width, r.height),
+                    format!("Part of {} ({}×{}, from the config)", res.screen.name, r.width, r.height),
                     true,
                     None,
                 );
@@ -247,7 +398,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         }
         for AppWindow { hwnd, title } in displays::windows(15) {
             let short: String = title.chars().take(50).collect();
-            let item = MenuItem::new(short, true, None);
+            let item = MenuItem::new(short.replace('&', "&&"), true, None);
             let _ = window_sub.append(&item);
             window_items.push((item, Target::Window { hwnd, title }));
         }
@@ -389,14 +540,13 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         })?;
     }
 
-    let mut mode = cached_mode();
     let mut stream: Option<Stream> = None;
     // Presenter: what the user chose to share (None = not sharing).
     let mut share: Option<Target> = None;
-    let mut qr: Option<QrOverlay> = None;
     let mut pattern: Option<PatternOverlay> = None;
     let mut pill: Option<LivePill> = None;
     let mut overlay_area: Option<RECT> = None;
+    let mut qr_window: Option<QrWindow> = None;
     let mut applying: Option<JoinHandle<Result<bool>>> = None;
     let mut reported_healthy = false;
     // Since when nobody watches this machine (for applying updates on always-on machines).
@@ -407,6 +557,11 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     // Connected screens and the slideshow's screen, refreshed every 2 s (hot-plug, slideshow start/end).
     let mut screen_list: Vec<Screen> = displays::list().iter().map(|d| d.screen()).collect();
     let mut slideshow: Option<String> = None;
+    // Notifications: live in this stream session, relay lost since, viewers last seen.
+    let mut was_live = false;
+    let mut lost_since: Option<Instant> = None;
+    let mut lost_notified = false;
+    let mut last_viewers = 0u64;
 
     unsafe {
         SetTimer(None, 0, 200, None);
@@ -430,6 +585,27 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             }
         }
         let always_on = mode == "auto";
+        if always_on != laid_out_for {
+            laid_out_for = always_on;
+            let _ = layout(always_on);
+        }
+        let info = device.as_ref().map(card_info);
+
+        // --- left click on the icon: the QR window (or the setup on first run) ---
+        while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                if cfg.is_none() {
+                    if let Some(c) = run_setup(&cfg_path, None) {
+                        if let Ok(mut g) = cfg_shared.lock() {
+                            *g = Some(c.clone());
+                        }
+                        cfg = Some(c);
+                    }
+                } else {
+                    show_qr(&mut qr_window, info.as_ref());
+                }
+            }
+        }
 
         // --- menu actions ---
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
@@ -437,6 +613,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             if id == *quit_item.id() {
                 unsafe { PostQuitMessage(0) };
             } else if id == *config_item.id() {
+                let _ = Config::ensure_template(&cfg_path);
                 system::open(&cfg_path);
             } else if id == *log_item.id() {
                 system::open(&config::dir().join("sender.log"));
@@ -450,28 +627,36 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 paused.store(pause_item.is_checked(), Ordering::Relaxed);
             } else if id == *stop_item.id() {
                 share = None;
+            } else if id == *qr_item.id() {
+                show_qr(&mut qr_window, info.as_ref());
             } else if id == *copy_item.id() {
                 if let Some(d) = &device {
                     match system::copy_text(&d.qr.link) {
-                        Ok(()) => status_item.set_text(format!("Link copied: {}", d.qr.link)),
+                        Ok(()) => notify::toast("Viewer link copied", &d.qr.link),
                         Err(e) => tracing::warn!("copy failed: {e:#}"),
                     }
                 }
-            } else if id == *disconnect_item.id() || id == *disconnect_code_item.id() {
-                let new_code = id == *disconnect_code_item.id();
+            } else if id == *disconnect_item.id() || id == *new_link_item.id() {
+                let new_code = id == *new_link_item.id();
                 if let Some(c) = cfg.clone() {
-                    status_item.set_text(if new_code {
-                        "Disconnecting viewers, new link…"
-                    } else {
-                        "Disconnecting viewers…"
-                    });
+                    status_item.set_text(if new_code { "Making a new link…" } else { "Disconnecting everyone…" });
                     server_action(c, "disconnect", serde_json::json!({ "newCode": new_code }));
+                }
+            } else if id == *setup_item.id() {
+                if let Some(c) = run_setup(&cfg_path, None) {
+                    stop_stream(stream.take());
+                    if let Ok(mut g) = cfg_shared.lock() {
+                        *g = Some(c.clone());
+                    }
+                    if let Ok(mut g) = remote.lock() {
+                        *g = Remote::default();
+                    }
+                    cfg = Some(c);
                 }
             } else if id == *reload_item.id() {
                 match try_enroll(&cfg_path) {
                     Ok(Some(c)) => {
                         stop_stream(stream.take());
-                        qr_item.set_checked(c.qr_overlay);
                         if let Ok(mut g) = cfg_shared.lock() {
                             *g = Some(c.clone());
                         }
@@ -506,7 +691,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 screen_list = now;
                 rebuild_targets(cfg.as_ref(), &mut share_items, &mut window_items);
             }
-            slideshow = if !always_on && follow_item.is_checked() { displays::slideshow_screen() } else { None };
+            // Presenters always follow a running slideshow to its screen and come back after.
+            slideshow = if always_on { None } else { displays::slideshow_screen() };
         }
 
         // --- what should stream ---
@@ -558,57 +744,102 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             }
         }
         if stream.as_ref().map(|s| &s.target) != wanted.as_ref() {
+            let had = stream.is_some();
             stop_stream(stream.take());
-            qr = None;
             pill = None;
             pattern = None;
             overlay_area = None;
             if let (Some(c), Some(t)) = (&cfg, wanted.clone()) {
                 stream = Some(start_stream(c, t, &shared));
+            } else if had && was_live && !always_on && share.is_none() {
+                notify::toast("Sharing stopped", "Nobody sees this screen any more.");
             }
+            if stream.is_none() {
+                was_live = false;
+            }
+            lost_since = None;
+            lost_notified = false;
         }
         streaming.store(stream.is_some(), Ordering::Relaxed);
+        let status = shared.status.lock().map(|s| s.clone()).unwrap_or(Status::Stopped);
+        let viewers = device.as_ref().map(|d| d.viewers).unwrap_or(0);
+
+        // --- notifications ---
+        if stream.is_some() {
+            match &status {
+                Status::Streaming => {
+                    if !was_live {
+                        was_live = true;
+                        let body = match &info {
+                            Some(i) => match &i.pin {
+                                Some(p) => format!("{} · PIN {p}", i.short),
+                                None => i.short.clone(),
+                            },
+                            None => String::new(),
+                        };
+                        notify::toast(if always_on { "Sharing this screen" } else { "You're live" }, &body);
+                    }
+                    if lost_notified {
+                        notify::toast("Back live", "The connection to the relay is back.");
+                    }
+                    lost_since = None;
+                    lost_notified = false;
+                }
+                Status::Retrying(_) | Status::Connecting if was_live => {
+                    let since = *lost_since.get_or_insert_with(Instant::now);
+                    if !lost_notified && since.elapsed() > Duration::from_secs(10) {
+                        lost_notified = true;
+                        notify::toast("Relay connection lost", "Viewers see a frozen picture; reconnecting…");
+                    }
+                }
+                _ => {}
+            }
+            if matches!(status, Status::Streaming) {
+                if let Some(m) = notify::milestone(last_viewers, viewers) {
+                    notify::toast(
+                        &if m == 1 { "Someone is watching".to_string() } else { format!("{m} people are watching") },
+                        "",
+                    );
+                }
+            }
+        }
+        if device.is_some() {
+            last_viewers = viewers;
+        }
 
         // --- menu state ---
         share_sub.set_enabled(!always_on && cfg.is_some());
         window_sub.set_enabled(!always_on && cfg.is_some());
-        follow_item.set_enabled(!always_on);
         stop_item.set_enabled(!always_on && share.is_some());
-        pause_item.set_enabled(always_on);
         copy_item.set_enabled(device.is_some());
+        qr_item.set_enabled(info.is_some());
         disconnect_item.set_enabled(device.is_some());
-        disconnect_code_item.set_enabled(device.as_ref().is_some_and(|d| d.qr.code.is_some()));
+        new_link_item.set_enabled(device.as_ref().is_some_and(|d| d.qr.code.is_some()));
         if stream.is_none() && ticks % 50 == 0 {
             rebuild_targets(cfg.as_ref(), &mut share_items, &mut window_items);
         }
 
-        // --- overlays on the shared area (QR and LIVE pill never appear in the stream) ---
+        // --- the QR window follows the link / PIN ---
+        if qr_window.as_ref().is_some_and(|w| !w.is_open()) {
+            qr_window = None;
+        }
+        if let (Some(w), Some(i)) = (&qr_window, &info) {
+            w.update(i);
+        }
+        // --- LIVE pill and measurement pattern on the shared area (the pill never appears in the stream) ---
         if let (Some(c), Some(s)) = (&cfg, &stream) {
             let area = shared_area(c, &s.target);
             if area.map(|a| (a.left, a.top, a.right, a.bottom))
                 != overlay_area.map(|a| (a.left, a.top, a.right, a.bottom))
             {
-                qr = None;
                 pill = None;
                 pattern = None;
                 overlay_area = area;
             }
             if let Some(area) = area {
-                match (qr_item.is_checked() && device.as_ref().is_some_and(|d| d.overlay), &device) {
-                    (true, Some(d)) => {
-                        // The full link (the code is part of it): nobody needs a separate code.
-                        let caption = d.qr.url.trim_start_matches("https://").trim_start_matches("http://").to_string();
-                        match qr.as_mut() {
-                            Some(o) => o.update(&d.qr.url, &caption),
-                            None => qr = QrOverlay::show(area, c.qr_corner, c.qr_size_percent, &d.qr.url, &caption),
-                        }
-                    }
-                    (false, _) => qr = None,
-                    _ => {}
-                }
                 if !always_on {
-                    let text = match (&device, shared.status.lock().map(|s| s.clone())) {
-                        (Some(d), Ok(Status::Streaming)) => format!("● LIVE · {} watching", d.viewers),
+                    let text = match (&device, &status) {
+                        (Some(d), Status::Streaming) => format!("● LIVE · {} watching", d.viewers),
                         _ => "● Connecting…".to_string(),
                     };
                     if pill.is_none() {
@@ -624,48 +855,45 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                     pattern = None;
                 }
                 if ticks % 10 == 0 {
-                    qr.as_ref().map(QrOverlay::raise);
                     pill.as_ref().map(LivePill::raise);
                     pattern.as_ref().map(PatternOverlay::raise);
                 }
             }
         }
 
-        // --- status in the menu, tooltip and icon ---
-        let status = shared.status.lock().map(|s| s.clone()).unwrap_or(Status::Stopped);
-        let viewers = device.as_ref().map(|d| d.viewers).unwrap_or(0);
-        let label = match (&cfg, &stream, &status) {
-            (None, _, _) => "Setup needed: open the config".to_string(),
-            (_, None, _) if always_on => "Paused".to_string(),
-            (_, None, _) => "Not sharing".to_string(),
-            (_, Some(_), Status::Streaming) => format!("LIVE · {viewers} watching"),
-            (_, Some(_), s) => s.label(),
+        // --- status line, PIN line, tooltip and icon ---
+        let (label, color) = match (&cfg, &stream, &status) {
+            (None, _, _) => ("Not set up yet".to_string(), [239, 68, 68]),
+            (_, None, _) if always_on => ("Paused".to_string(), grey),
+            (_, None, _) => ("Not sharing".to_string(), grey),
+            (_, Some(_), Status::Streaming) => (format!("LIVE · {viewers} watching"), [239, 68, 68]),
+            (_, Some(_), Status::Locked) => ("Screen locked".to_string(), [245, 158, 11]),
+            (_, Some(_), Status::Retrying(_)) => ("Reconnecting to the relay…".to_string(), [245, 158, 11]),
+            (_, Some(_), _) => ("Connecting…".to_string(), [245, 158, 11]),
         };
         let label = match &resolved {
             Some(r) if r.fallback => format!("{label} · chosen screen not connected, sharing {}", r.screen.name),
             Some(r) if r.following => format!("{label} · following the slideshow on {}", r.screen.name),
             _ => label,
         };
-        if label != last_label {
+        let pin_line = match (&cfg, &info, &remote_error) {
+            (None, _, _) => "Click the icon to set up this PC".to_string(),
+            (_, Some(i), _) => match (&i.pin, &device.as_ref().and_then(|d| d.publish_into.as_ref())) {
+                (Some(p), None) => format!("PIN {p} · {}", i.short),
+                (Some(p), Some(t)) => format!("PIN {p} · {} (takes over {})", i.short, t.name),
+                (None, _) => i.short.clone(),
+            },
+            (_, None, Some(e)) => format!("Server: {}", e.chars().take(60).collect::<String>()),
+            _ => String::new(),
+        };
+        pin_item.set_text(pin_line.replace('&', "&&"));
+        if label != last_label || color != last_color {
             status_item.set_text(&label);
-            let _ = tray.set_tooltip(Some(format!("roomcast {VERSION}: {label}")));
+            status_item.set_icon(glyph(Glyph::Dot(color)));
+            let tip: String = format!("roomcast · {label}\n{pin_line}").chars().take(120).collect();
+            let _ = tray.set_tooltip(Some(tip));
             last_label = label;
         }
-        link_item.set_text(match (&device, &remote_error) {
-            (Some(d), _) => match &d.publish_into {
-                Some(t) => format!("{}  (also takes over /s/{})", d.qr.link, t.code),
-                None => d.qr.link.clone(),
-            },
-            (None, Some(e)) => format!("Server: {}", e.chars().take(60).collect::<String>()),
-            _ => String::new(),
-        });
-        let color = match (&cfg, &stream, &status) {
-            (None, _, _) => [239, 68, 68],
-            (_, None, _) => [148, 163, 184],
-            (_, Some(_), Status::Streaming) => [239, 68, 68],
-            (_, Some(_), Status::Retrying(_)) => [245, 158, 11],
-            _ => [245, 158, 11],
-        };
         if color != last_color {
             let _ = tray.set_icon(icon(color));
             last_color = color;
@@ -708,7 +936,6 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 );
                 status_item.set_text(format!("Updating to {}…", s.version));
                 stop_stream(stream.take());
-                qr = None;
                 pill = None;
                 pattern = None;
                 applying = Some(std::thread::spawn(move || updater::apply(&s)));
@@ -728,6 +955,6 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     }
 
     stop_stream(stream.take());
-    drop((qr, pill, pattern, tray));
+    drop((pill, pattern, qr_window, tray));
     Ok(())
 }

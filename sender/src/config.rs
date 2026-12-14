@@ -40,7 +40,7 @@ pub struct Config {
     /// (by stable id) takes precedence.
     #[serde(default)]
     pub display: u32,
-    /// Presenters: when a PowerPoint slideshow starts on another screen, share that screen until it ends
+    /// Ignored since 0.1.8: presenters always follow a running slideshow to its screen (kept so older configs load)
     #[serde(default = "yes")]
     pub follow_slideshow: bool,
     /// Part of that display to capture, in its pixels (always-on mode / "Share region")
@@ -59,12 +59,12 @@ pub struct Config {
     /// Also send a 720p layer so a phone that cannot take the full picture gets that instead
     #[serde(default = "yes")]
     pub simulcast: bool,
-    /// Show the QR code on the shared screen while sharing (never part of the stream)
+    /// Ignored since 0.1.8 (the on-screen QR overlay was replaced by the QR window); kept so
+    /// older configs load
     #[serde(default = "yes")]
     pub qr_overlay: bool,
     #[serde(default)]
     pub qr_corner: Corner,
-    /// QR size as a percentage of the shared area's shorter side
     #[serde(default = "default_qr_size")]
     pub qr_size_percent: u32,
     /// Start with Windows
@@ -109,10 +109,9 @@ device_token = "rcd_paste_the_token_here"
 # name = "Room 3 laptop"
 
 # Always-on machines share this display (1, 2, ... as numbered in Windows settings; 0 = primary), optionally a
-# part of it; a screen picked on the machine's admin page wins. Presenters pick a screen or window from the tray.
+# part of it; a screen picked on the machine's admin page wins. Presenters pick a screen or window from the tray
+# (and follow a PowerPoint slideshow to its screen while it runs).
 display = 0
-# Presenters: share the screen a PowerPoint slideshow runs on while it runs (tray: Follow slideshow).
-follow_slideshow = true
 # region = { x = 0, y = 0, width = 1080, height = 1920 }
 
 # Quality: top layer size (0 = captured size, long side at most 1920), frame rate, bitrate; simulcast adds a 720p
@@ -123,11 +122,6 @@ height = 0
 fps = 30
 bitrate_kbps = 6000
 simulcast = true
-
-# QR code on the shared screen while sharing (never part of the stream).
-qr_overlay = true
-qr_corner = "bottom-right"
-qr_size_percent = 22
 
 autostart = true
 gpu_priority = -3
@@ -270,9 +264,108 @@ impl Config {
     }
 }
 
+/// What the first-run setup window was given: an enrol link from the admin (server + enrolment key), or a server
+/// address plus a machine token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setup {
+    pub server_url: String,
+    pub device_token: Option<String>,
+    pub enroll_key: Option<String>,
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parses the setup window's fields. `link`: `https://host/enroll#k=<key>` (or `?k=`), or `https://host`.
+/// `token`: a machine token (`rcd_...`), needed when the link has no key.
+pub fn parse_setup(link: &str, token: &str) -> Result<Setup> {
+    let link = link.trim();
+    let token = token.trim();
+    let Some((scheme, rest)) = link.split_once("://").filter(|(s, _)| *s == "https" || *s == "http") else {
+        bail!("Paste the enrol link from the admin (it starts with https://)");
+    };
+    let cut = rest.find(['#', '?']).unwrap_or(rest.len());
+    let (addr, tail) = rest.split_at(cut);
+    let key = tail
+        .trim_start_matches(['#', '?'])
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("k="))
+        .map(percent_decode)
+        .filter(|k| !k.is_empty());
+    let addr = addr.trim_end_matches('/');
+    let addr = addr.strip_suffix("/enroll").unwrap_or(addr).trim_end_matches('/');
+    if addr.is_empty() || addr.contains(char::is_whitespace) {
+        bail!("That is not a server address");
+    }
+    let server_url = format!("{scheme}://{addr}");
+    if key.is_some() {
+        return Ok(Setup { server_url, device_token: None, enroll_key: key });
+    }
+    if token.starts_with("rcd_") && token.len() >= 20 {
+        return Ok(Setup { server_url, device_token: Some(token.to_string()), enroll_key: None });
+    }
+    bail!("This link has no enrolment key: use the enrol link from the admin (Machines), or paste a machine token")
+}
+
+impl Setup {
+    /// sender.toml for this setup: the template with the server and the token or enrolment key filled in.
+    pub fn config_text(&self, name: Option<&str>) -> String {
+        let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut t = TEMPLATE
+            .replace("server_url = \"https://cast.example.org\"", &format!("server_url = \"{}\"", q(&self.server_url)));
+        if let Some(tok) = &self.device_token {
+            t = t.replace("device_token = \"rcd_paste_the_token_here\"", &format!("device_token = \"{}\"", q(tok)));
+        }
+        if let Some(k) = &self.enroll_key {
+            t = t.replace("# enroll_key = \"\"", &format!("enroll_key = \"{}\"", q(k)));
+        }
+        if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
+            t = t.replace("# name = \"Room 3 laptop\"", &format!("name = \"{}\"", q(n)));
+        }
+        t
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_from_an_enrol_link_or_a_token() {
+        let s = parse_setup(" https://screen.example.org/enroll#k=abc%2Bdef0123456789 ", "").unwrap();
+        assert_eq!(s.server_url, "https://screen.example.org");
+        assert_eq!(s.enroll_key.as_deref(), Some("abc+def0123456789"));
+        let cfg = Config::parse(&s.config_text(Some("Hall PC"))).unwrap();
+        assert_eq!(cfg.server(), "https://screen.example.org");
+        assert_eq!(cfg.enroll_key.as_deref(), Some("abc+def0123456789"));
+        assert_eq!(cfg.name.as_deref(), Some("Hall PC"));
+
+        let s = parse_setup("https://cast.example.org/sub/enroll?k=key1234567890abcd", "").unwrap();
+        assert_eq!(s.server_url, "https://cast.example.org/sub");
+
+        let s = parse_setup("https://cast.example.org/", "rcd_abcdefghijklmnopqrstuvwxyz0123").unwrap();
+        assert_eq!(s.device_token.as_deref(), Some("rcd_abcdefghijklmnopqrstuvwxyz0123"));
+        assert!(Config::parse(&s.config_text(None)).unwrap().has_token());
+
+        assert!(parse_setup("https://cast.example.org", "").is_err());
+        assert!(parse_setup("cast.example.org/enroll#k=x", "").is_err());
+    }
 
     fn filled() -> String {
         TEMPLATE.replace("rcd_paste_the_token_here", "rcd_abcdefghijklmnopqrstuvwxyz0123")
@@ -284,7 +377,6 @@ mod tests {
         assert!(Config::parse(&TEMPLATE.replace("# enroll_key = \"\"", "enroll_key = \"k\"")).is_ok());
         let cfg = Config::parse(&filled()).unwrap();
         assert_eq!(cfg.whip_url(), "https://cast.example.org/api/ingest/whip");
-        assert_eq!(cfg.qr_corner, Corner::BottomRight);
     }
 
     #[test]

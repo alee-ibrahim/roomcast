@@ -160,6 +160,8 @@ export interface Overview {
   mode: "local" | "cloud";
   accessMode: "off" | "pairing";
   enrollment: boolean;
+  /** link for the tray app's first-run setup (server + enrolment key), null without ENROLL_KEY */
+  enrollLink: string | null;
   machines: number;
   machinesOnline: number;
   liveShares: number;

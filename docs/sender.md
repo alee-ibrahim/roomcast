@@ -6,29 +6,46 @@ to the media address.
 
 ## Install
 
-1. Run `roomcast-sender.exe` once. It copies itself to `%LOCALAPPDATA%\roomcast\app`, starts with Windows, sits in
-   the tray and opens `%APPDATA%\roomcast\sender.toml`.
-2. Set `server_url` and either
-   - `device_token` from the admin (Machines → **Add machine**, shown once), or
-   - `enroll_key` (the server's `ENROLL_KEY`): the app registers itself as a presenter machine with a short random
-     link and fills in its token. Optional `name`.
-3. Tray → **Reload config**. The menu shows the machine's link (e.g. `https://cast.example.org/s/k7m2`).
+1. Run `roomcast-sender.exe` once. It copies itself to `%LOCALAPPDATA%\roomcast\app`, starts with Windows and
+   opens the **Set up roomcast** window.
+2. Paste the **enrol link** from the admin (Machines → *Set up a new PC*; it holds the server address and the
+   server's `ENROLL_KEY`) and press **Connect**: the app registers itself as a presenter machine with a short random
+   link. Or paste the server address plus a machine token (Machines → **Add machine**, shown once). The name is
+   optional (default: the computer name).
+3. The tray menu shows the machine's PIN and link (e.g. `PIN 7KPH · cast.example.org/s/k7m2`).
 
-`roomcast-sender.exe --displays` lists displays with their numbers and positions.
+The settings are stored in `%APPDATA%\roomcast\sender.toml` (More ▸ *Open config file* for the advanced options;
+More ▸ *Set up again* to connect to another server). `roomcast-sender.exe --displays` lists displays with their
+numbers and positions.
+
+## Tray menu
+
+Left-click the icon: the QR window. Right-click: the menu, top to bottom:
+
+- status (● LIVE · N watching / Not sharing / Screen locked / Reconnecting…) and the PIN with the short link;
+- **Share screen** ▸ / **Share a window** ▸ / **Stop sharing** (presenters) or **Pause sharing** (always-on);
+- **Show QR code…**: a normal window with the QR, the short link and the PIN in large text. Drag it to any screen;
+  double-click or F11 for full screen, Esc to leave it. It updates by itself when the link or PIN changes. Being a
+  normal window it is in the stream when it is on the shared screen;
+- **Copy viewer link**;
+- **New link (disconnects everyone)**, **Disconnect everyone (same link)**;
+- **More** ▸ measurement pattern, start with Windows, set up again, config file, log, check for updates; **Quit**.
+
+Windows notifications: sharing started / stopped, viewer milestones (first viewer, 10, 25, 50, 100 …), relay
+connection lost (after 10 s) and back, update installed.
 
 ## Presenter mode (default)
 
 - **Share a screen** ▸ every connected screen by name and resolution ("DELL P2422H, primary (1920×1080)"),
   or the `region` from the config; **Share a window** ▸ an open window. The lists follow screens being plugged in
   or out.
-- **Follow slideshow** (on by default): while sharing a screen, a PowerPoint slideshow that starts on another screen
-  is shared instead, and the chosen screen again when it ends.
-- While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared screen.
-  With **Show QR code on screen** the machine's QR and its full link (the pairing code is part of it) appear in a
-  corner so people can scan it or type the link. Neither the pill nor the QR is part of the stream.
+- While sharing a screen, a PowerPoint slideshow that starts on another screen is shared instead, and the chosen
+  screen again when it ends (always; no setting).
+- While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared screen
+  (not part of the stream).
 - Each new share session gets a new link (new code in it); the previous audience is disconnected.
-- **Copy link** puts the full link (with the code) on the clipboard, to paste into a chat or a slide.
-- **Disconnect all viewers** / **Disconnect all & new code**: everyone stops now and needs the (new) code again.
+- **Copy viewer link** puts the full link (with the PIN) on the clipboard, to paste into a chat or a slide.
+- **Disconnect everyone** / **New link (disconnects everyone)**: everyone stops now and needs the (new) link or PIN.
 - **Stop sharing** ends it; phones show "Waiting for the screen to be shared" and start again by themselves next time.
 
 ## Always-on mode (fixed installs)
@@ -58,7 +75,7 @@ a black slide is left alone after that one restart). A resolution change restart
 ## Takeover (laptop + PC on one wall)
 
 In the admin, set the laptop to *take over* the PC's link. While the laptop shares, phones on the PC's link see the
-laptop; when it stops, the PC's picture returns. One QR and code (the PC's) is enough for the wall: the laptop's overlay
+laptop; when it stops, the PC's picture returns. One QR and code (the PC's) is enough for the wall: the laptop's QR window
 shows the PC's, and its disconnect actions act on the PC's channel.
 
 ## Quality and load

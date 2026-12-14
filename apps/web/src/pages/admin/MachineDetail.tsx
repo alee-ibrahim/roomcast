@@ -13,7 +13,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { UpdatePolicySelect, UpdateWhenSelects } from "@/components/update-policy";
 import { api, type Machine, type MachineDetail, type SenderScreen, type Viewer } from "@/lib/api";
@@ -227,10 +226,6 @@ export function MachineDetailPage() {
                   Taken over by: {m.takers.map((t) => `${t.name}${t.live ? " (live now)" : ""}`).join(", ")}
                 </p>
               )}
-              <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0">
-                <Switch checked={m.overlayEnabled} onCheckedChange={(v) => void patch({ overlayEnabled: v }, "Saved")} />
-                Show the QR code on this machine's screen while sharing (never in the stream)
-              </label>
             </CardContent>
           </Card>
 

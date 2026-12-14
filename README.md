@@ -8,7 +8,7 @@ installs such as an LED-wall PC share all the time.
   the viewer count, the machine's permanent link and QR (copy, or show on screen). Captures with Windows Graphics Capture,
   encodes two simulcast layers (1080p and 720p) of H.264, tuned for screen content, on the GPU (Quick Sync, NVENC or AMF through Media
   Foundation) and publishes them with WHIP. Low priority, no CPU copies of frames, never touches the show output.
-  Optional QR overlay on the wall that is left out of the stream. Signed auto-updates that never restart while the
+  QR card (QR, short link, PIN) in a window that can go full screen on any screen. Signed auto-updates that never restart while the
   machine is on screen. Starts with Windows; nobody has to set anything up during an event.
 - **Relay**: [LiveKit](https://github.com/livekit/livekit) server; each phone gets the layer its connection and
   screen can take, no transcoding.

@@ -40,6 +40,12 @@ jobs:
         run: cargo test --locked
       - name: Release build
         run: cargo build --release --locked
+      # QR window renders from the unit tests (window and full-screen sizes), for review.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qr-cards
+          path: sender/target/cards/*.png
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
           name: roomcast-sender

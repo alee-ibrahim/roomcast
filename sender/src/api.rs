@@ -35,6 +35,9 @@ pub struct QrInfo {
     pub url: String,
     /// The permanent link to tell people
     pub link: String,
+    /// The link without the PIN (`/s/<channel>`), to type the PIN into (when the server sends it)
+    #[serde(default)]
+    pub base: Option<String>,
     /// Pairing code people enter on the link (None when the server has access control off)
     #[serde(default)]
     pub code: Option<String>,
@@ -59,6 +62,8 @@ pub struct DeviceConfig {
     /// Takeover: this machine is also shown in that channel while it is live
     #[serde(rename = "publishInto")]
     pub publish_into: Option<ChannelRef>,
+    /// Unused since 0.1.8 (the QR overlay was removed)
+    #[serde(default)]
     pub overlay: bool,
     /// On screen in its own or its takeover channel
     #[serde(rename = "isLive")]

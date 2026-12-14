@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApiError, api, type Machine, type Mode } from "@/lib/api";
+import { ApiError, api, type Machine, type Mode, type Overview } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 
 export const isOnline = (m: Machine) =>
@@ -183,6 +183,40 @@ export function MachineCard({ m }: { m: Machine }) {
   );
 }
 
+/** Enrolment link for the tray app's first-run setup (server address + ENROLL_KEY); shown when enrolment is on. */
+function EnrollLinkCard() {
+  const ov = useQuery({ queryKey: ["overview"], queryFn: () => api<Overview>("/api/admin/overview") });
+  const link = ov.data?.enrollLink;
+  if (!link) return null;
+  return (
+    <Card size="sm" className="mt-3">
+      <CardHeader>
+        <CardTitle>Set up a new PC</CardTitle>
+        <CardDescription>Install the tray app, then paste this link into its setup window. The PC appears here by itself.</CardDescription>
+        <CardAction>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void navigator.clipboard.writeText(link).then(
+                () => toast.success("Enrol link copied"),
+                () => toast.error("Could not copy"),
+              )
+            }
+          >
+            <CopyIcon /> Copy
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        <p className="truncate font-mono text-xs text-muted-foreground" title="Contains the enrolment key: share it only with staff who set up PCs">
+          {link.replace(/#k=.*/, "#k=•••••••")}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function MachinesPage() {
   const machines = useQuery({ queryKey: ["machines"], queryFn: () => api<Machine[]>("/api/admin/machines"), refetchInterval: 3000 });
   const [adding, setAdding] = useState(false);
@@ -225,6 +259,7 @@ export function MachinesPage() {
           </EmptyContent>
         </Empty>
       )}
+      <EnrollLinkCard />
       <NewMachineDialog open={adding} onOpenChange={setAdding} />
     </AdminShell>
   );

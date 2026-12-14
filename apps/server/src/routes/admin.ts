@@ -96,6 +96,9 @@ export function adminRoutes(deps: Deps) {
       mode: cfg.ROOMCAST_MODE,
       accessMode: cfg.ACCESS_MODE,
       enrollment: Boolean(cfg.ENROLL_KEY),
+      // Pasted into the tray app's first-run setup: server address + enrolment key (in the fragment, never sent to
+      // a server when opened in a browser).
+      enrollLink: cfg.ENROLL_KEY ? `${cfg.PUBLIC_URL}/enroll#k=${encodeURIComponent(cfg.ENROLL_KEY)}` : null,
       machines: ms.length,
       machinesOnline: online,
       liveShares: ms.filter((m) => live.isShown(m.code)).length,
