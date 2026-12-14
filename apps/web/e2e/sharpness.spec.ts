@@ -280,21 +280,42 @@ test("full screen keeps the full layer", async ({ browser }) => {
       const viewer = await ctx.newPage();
       await viewer.goto(`/s/${CHANNEL}?c=${PAIRING}&diag=1`);
       await viewer.waitForFunction(() => [...document.querySelectorAll("video")].some((e) => e.videoWidth > 0 && !e.paused), null, { timeout: 30_000 });
+      const sample = () =>
+        viewer.evaluate(() => {
+          const v = [...document.querySelectorAll("video")].find((e) => e.videoWidth > 0 && !e.paused);
+          const rc = (window as unknown as { __roomcast?: { stats?: { layer?: string | null }; reconnects?: number } }).__roomcast;
+          const stage = v?.closest<HTMLElement>("[class*='touch-none']");
+          return {
+            width: v?.videoWidth ?? 0,
+            height: v?.videoHeight ?? 0,
+            layer: rc?.stats?.layer ?? null,
+            reconnects: rc?.reconnects ?? 0,
+            rotated: (stage?.style.transform ?? "").includes("rotate"),
+            box: v ? `${v.clientWidth}x${v.clientHeight}` : null,
+          };
+        });
+      // A new subscriber starts on whatever layer the SFU's bandwidth estimate allows and moves up; wait for the
+      // full layer in the normal view first (time logged), so the check below is about full screen only.
+      const t0 = Date.now();
+      let before = await sample();
+      while (before.width !== 1920 && Date.now() - t0 < 30_000) {
+        await new Promise((r) => setTimeout(r, 500));
+        before = await sample();
+      }
+      const toFullMs = Date.now() - t0;
       await viewer.mouse.click(5, 200); // show the controls
       await viewer.locator('[aria-label="Full screen"]').click();
-      await new Promise((r) => setTimeout(r, SETTLE_S * 1000));
-      const got = await viewer.evaluate(() => {
-        const v = [...document.querySelectorAll("video")].find((e) => e.videoWidth > 0 && !e.paused);
-        const stats = (window as unknown as { __roomcast?: { stats?: { layer?: string | null } } }).__roomcast?.stats;
-        const stage = v?.closest<HTMLElement>("[class*='touch-none']");
-        return {
-          width: v?.videoWidth ?? 0,
-          height: v?.videoHeight ?? 0,
-          layer: stats?.layer ?? null,
-          rotated: (stage?.style.transform ?? "").includes("rotate"),
-          box: v ? `${v.clientWidth}x${v.clientHeight}` : null,
-        };
-      });
+      // Full screen must not drop it: sample every second while it settles.
+      const timeline: string[] = [];
+      let got = await sample();
+      let dropped = false;
+      for (let i = 0; i < SETTLE_S; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        got = await sample();
+        timeline.push(got.layer ?? "-");
+        if (got.width !== 1920) dropped = true;
+      }
+      Object.assign(got, { toFullMs, before: `${before.width}x${before.height}`, timeline: timeline.join(""), dropped });
       console.log(`full screen ${name}: ${JSON.stringify(got)}`);
       results.push({ name, ...got });
       await ctx.close();
@@ -304,12 +325,17 @@ test("full screen keeps the full layer", async ({ browser }) => {
   }
   const md = [
     `\n## Full screen layer (384x854 CSS px at 1.875 DPR)\n`,
-    `| mode | decoded | layer | CSS rotation | box (CSS px) |`,
-    `|---|---|---|---|---|`,
-    ...results.map((r) => `| ${r.name} | ${r.width}x${r.height} | ${r.layer ?? "–"} | ${r.rotated ? "yes" : "no"} | ${r.box} |`),
+    `| mode | 1080p after joining | decoded in full screen | layer each second | CSS rotation | box (CSS px) |`,
+    `|---|---|---|---|---|---|`,
+    ...results.map(
+      (r) =>
+        `| ${r.name} | ${r.toFullMs} ms | ${r.width}x${r.height} | ${r.timeline} | ${r.rotated ? "yes" : "no"} | ${r.box} |`,
+    ),
   ].join("\n");
   if (existsSync(`${OUT}/report.md`)) appendFileSync(`${OUT}/report.md`, `\n${md}\n`);
   for (const r of results) {
+    expect(r.before, `${r.name}: no full layer within 30 s of joining (normal view)`).toBe("1920x1080");
+    expect(r.dropped, `full screen ${r.name}: the layer dropped after entering full screen (${r.timeline})`).toBe(false);
     expect(r.width, `full screen ${r.name}: the phone did not get the full (1080p) layer`).toBe(1920);
     expect(r.layer, `full screen ${r.name}: layer`).toBe("f");
   }
