@@ -114,7 +114,8 @@ export interface Viewer {
 }
 
 export interface MachineDetail extends Machine {
-  /** url = what the QR encodes (with ?c=<code> in pairing mode); code = the pairing code, null with access off */
+  /** url = link = what the QR encodes and what people get (/s/<slug>/<code> in pairing mode); base = /s/<slug>;
+   * code = the pairing code, null with access off */
   qr: { url: string; link: string; code: string | null };
   takers: { id: string; name: string; code: string; live: boolean }[];
   viewerList: Viewer[];

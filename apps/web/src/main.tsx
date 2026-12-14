@@ -24,6 +24,7 @@ createRoot(document.getElementById("root")!).render(
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/s/:code" element={<ViewerPage />} />
+          <Route path="/s/:code/:pair" element={<ViewerPage />} />
           <Route path="/display/:code" element={<DisplayPage />} />
           <Route path="/admin/login" element={<LoginPage />} />
           <Route path="/admin" element={<OverviewPage />} />

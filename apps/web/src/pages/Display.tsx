@@ -57,14 +57,6 @@ export function DisplayPage() {
         <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">{qr?.channel.name ?? "…"}</h1>
         <p className="text-base text-neutral-600 md:text-xl">Scan with your camera to see the screen up close.</p>
         {qr && <p className="font-mono text-sm break-all text-neutral-500 md:text-base">{qr.link.replace(/^https?:\/\//, "")}</p>}
-        {qr?.code && (
-          <p className="mt-2 text-base text-neutral-600 md:text-xl">
-            Code{" "}
-            <span className="font-mono text-3xl font-semibold tracking-[0.2em] text-black md:text-5xl" aria-label={`Code ${qr.code.split("").join(" ")}`}>
-              {qr.code}
-            </span>
-          </p>
-        )}
       </div>
     </div>
   );

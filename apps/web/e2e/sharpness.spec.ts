@@ -227,7 +227,7 @@ test("text sharpness at the phone", async ({ browser }) => {
 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   const viewer = await ctx.newPage();
-  await viewer.goto(`/s/${CHANNEL}?c=${PAIRING}&diag=1`);
+  await viewer.goto(`/s/${CHANNEL}/${PAIRING}?diag=1`);
   await viewer.evaluate(`window.__drawSlide = ${drawSlide.toString()}`);
   await viewer.waitForFunction(() => [...document.querySelectorAll("video")].some((e) => e.videoWidth > 0 && !e.paused), null, { timeout: 30_000 });
   await new Promise((r) => setTimeout(r, SETTLE_S * 1000));

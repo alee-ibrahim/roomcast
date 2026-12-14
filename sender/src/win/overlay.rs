@@ -8,7 +8,7 @@ use crate::config::{Corner, Region};
 use crate::pattern;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -69,23 +69,37 @@ unsafe extern "system" fn qr_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     }
                     let caption_h = rc.bottom - size;
                     if caption_h > 8 {
-                        let font = CreateFontW(
-                            (caption_h as f32 * 0.5) as i32,
-                            0,
-                            0,
-                            0,
-                            FW_SEMIBOLD.0 as i32,
-                            0,
-                            0,
-                            0,
-                            DEFAULT_CHARSET,
-                            OUT_DEFAULT_PRECIS,
-                            CLIP_DEFAULT_PRECIS,
-                            CLEARTYPE_QUALITY,
-                            (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
-                            w!("Segoe UI"),
-                        );
-                        let old = SelectObject(hdc, font.into());
+                        let make = |h: i32| {
+                            CreateFontW(
+                                h,
+                                0,
+                                0,
+                                0,
+                                FW_SEMIBOLD.0 as i32,
+                                0,
+                                0,
+                                0,
+                                DEFAULT_CHARSET,
+                                OUT_DEFAULT_PRECIS,
+                                CLIP_DEFAULT_PRECIS,
+                                CLEARTYPE_QUALITY,
+                                (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
+                                w!("Segoe UI"),
+                            )
+                        };
+                        let h = (caption_h as f32 * 0.5) as i32;
+                        let mut font = make(h);
+                        let mut old = SelectObject(hdc, font.into());
+                        // The caption is the full link: shrink the font until it fits the width.
+                        let len = qr.caption.iter().position(|&c| c == 0).unwrap_or(qr.caption.len());
+                        let mut ext = SIZE::default();
+                        let max_w = rc.right * 94 / 100;
+                        if GetTextExtentPoint32W(hdc, &qr.caption[..len], &mut ext).as_bool() && ext.cx > max_w {
+                            SelectObject(hdc, old);
+                            let _ = DeleteObject(font.into());
+                            font = make(((i64::from(h) * i64::from(max_w)) / i64::from(ext.cx)).max(8) as i32);
+                            old = SelectObject(hdc, font.into());
+                        }
                         SetBkMode(hdc, TRANSPARENT);
                         SetTextColor(hdc, COLORREF(0));
                         let mut text = qr.caption.clone();

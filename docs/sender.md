@@ -20,10 +20,10 @@ to the media address.
 
 - **Share a screen** ▸ a display (or the `region` from the config), **Share a window** ▸ an open window.
 - While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared screen.
-  With **Show QR code on screen** the machine's QR and its pairing code appear in a corner so people can scan it, or
-  open the link and type the code. Neither the pill nor the QR is part of the stream.
-- Each new share session gets a new code; the previous audience is disconnected.
-- **Copy link** puts the link on the clipboard (to paste into a chat or a slide); people still need the code.
+  With **Show QR code on screen** the machine's QR and its full link (the pairing code is part of it) appear in a
+  corner so people can scan it or type the link. Neither the pill nor the QR is part of the stream.
+- Each new share session gets a new link (new code in it); the previous audience is disconnected.
+- **Copy link** puts the full link (with the code) on the clipboard, to paste into a chat or a slide.
 - **Disconnect all viewers** / **Disconnect all & new code**: everyone stops now and needs the (new) code again.
 - **Stop sharing** ends it; phones show "Waiting for the screen to be shared" and start again by themselves next time.
 

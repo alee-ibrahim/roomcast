@@ -229,7 +229,7 @@ test("latency and load", async ({ browser }) => {
       for (let i = 0; i < MEASURING; i++) {
         const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
         const page = await ctx.newPage();
-        await page.goto(`/s/${CHANNEL}?c=${PAIRING}&diag=1`);
+        await page.goto(`/s/${CHANNEL}/${PAIRING}?diag=1`);
         viewers.push({ ctx, page });
       }
       await new Promise((r) => setTimeout(r, WARMUP_S * 1000));

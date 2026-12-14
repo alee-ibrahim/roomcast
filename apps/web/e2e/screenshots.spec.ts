@@ -72,7 +72,7 @@ for (const w of WIDTHS) {
     await page.screenshot({ path: `${OUT}/07b-machine-disconnect-all-${w}.png` });
     await page.getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("alertdialog").waitFor({ state: "hidden", timeout: 20_000 });
-    await page.getByRole("button", { name: "Disconnect + new code" }).click();
+    await page.getByRole("button", { name: "Disconnect + new link" }).click();
     await page.getByRole("alertdialog").waitFor({ timeout: 20_000 });
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${OUT}/07c-machine-disconnect-new-code-${w}.png` });
@@ -104,13 +104,15 @@ for (const w of WIDTHS) {
     await p.goto("/s/k7m2");
     await p.getByText("Enter the code on the screen").waitFor({ timeout: 20_000 });
     await shot(p, "12-viewer-code-entry", w);
-    await p.goto("/s/k7m2?c=AAAAAA");
+    await p.goto("/s/k7m2?c=AAAAAA"); // older links: ?c= still pairs
     await p.getByText("That code is not right").waitFor({ timeout: 20_000 });
     await shot(p, "12b-viewer-wrong-code", w);
-    await p.goto("/s/w9rd?c=W9RD2F");
+    await p.goto("/s/w9rd/W9RD2F");
     await p.waitForTimeout(1500);
+    // Paired from the link: the code is gone from the address bar.
+    expect(new URL(p.url()).pathname).toBe("/s/w9rd");
     await shot(p, "13-viewer-waiting", w);
-    await p.goto("/s/hall-pc?c=7KPH3D&diag=1");
+    await p.goto("/s/hall-pc/7KPH3D?diag=1");
     await p.waitForTimeout(1500);
     await shot(p, "14-viewer-connecting-diagnostics", w);
     // Zoomed in (wheel here; pinch on phones) with the reset pill, then full screen (rotated on upright phones).

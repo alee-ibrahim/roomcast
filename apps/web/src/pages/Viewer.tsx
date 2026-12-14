@@ -83,7 +83,7 @@ async function join(code: string): Promise<JoinInfo> {
  * that turns landscape sources sideways (orientation lock, or a CSS rotation where that is not available).
  */
 export function ViewerPage() {
-  const { code: slug = "" } = useParams();
+  const { code: slug = "", pair: linkCode } = useParams();
   const [params] = useSearchParams();
   const [info, setInfo] = useState<JoinInfo | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
@@ -105,7 +105,8 @@ export function ViewerPage() {
   const taps = useRef<number[]>([]);
   const joinedRoom = useRef<string | null>(null);
   const [rejoin, setRejoin] = useState(0);
-  // Pairing: the code from a QR scan (?c=) is tried once; a wrong one shows up in the code form.
+  // Pairing: the code in the link (/s/<slug>/<code>, or ?c= from older links) is tried once; a wrong one shows up
+  // in the code form, which is otherwise only a fallback (cookie cleared, link typed without the code).
   const qrTried = useRef(false);
   const [pairError, setPairError] = useState<PairResult | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -146,15 +147,15 @@ export function ViewerPage() {
     const run = async () => {
       if (stopped) return;
       try {
-        const qrCode = params.get("c");
+        const qrCode = linkCode ?? params.get("c");
         if (qrCode && !qrTried.current) {
           qrTried.current = true;
           const r = await pair(slug, qrCode);
           if (r !== "ok") setPairError(r);
-          // Keep the code out of the address bar (and out of links people copy).
+          // Keep the code out of the address bar (and out of links people forward): /s/<slug> from here on.
           const url = new URL(location.href);
           url.searchParams.delete("c");
-          history.replaceState(history.state, "", url.pathname + url.search);
+          history.replaceState(history.state, "", `/s/${encodeURIComponent(slug)}${url.search}`);
         }
         const j = await join(slug);
         if (stopped) return;
