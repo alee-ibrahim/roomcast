@@ -25,7 +25,7 @@ export async function freeCode(db: Db): Promise<string> {
 }
 
 // Pairing codes: 4 characters (31^4 = 923,521), upper case, no 0/O, 1/I/L (read off a screen, typed on a phone).
-// Guessing is held back by the per-address and per-channel limits in routes/viewer.ts. Codes made before 0.1.7 are
+// Guessing is held back by the per-address and per-channel limits in routes/viewer.ts. Codes made before 0.1.8 are
 // 6 characters; they keep working until the next rotation.
 const PAIRING_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 export const PAIRING_LENGTH = 4;
