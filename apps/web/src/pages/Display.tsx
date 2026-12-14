@@ -7,6 +7,8 @@ interface DisplayQr {
   channel: { name: string; code: string };
   url: string;
   link: string;
+  /** the link without the PIN */
+  base?: string;
   /** pairing code (null with access off) */
   code: string | null;
 }
@@ -56,7 +58,16 @@ export function DisplayPage() {
         <p className="text-sm font-medium tracking-wide text-neutral-500 uppercase">Watch on your phone</p>
         <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">{qr?.channel.name ?? "…"}</h1>
         <p className="text-base text-neutral-600 md:text-xl">Scan with your camera to see the screen up close.</p>
-        {qr && <p className="font-mono text-sm break-all text-neutral-500 md:text-base">{qr.link.replace(/^https?:\/\//, "")}</p>}
+        {qr?.code ? (
+          <div className="mt-2 flex flex-col gap-1">
+            <p className="text-sm text-neutral-500 md:text-base">
+              Or open <span className="font-mono break-all text-neutral-800">{(qr.base ?? qr.link).replace(/^https?:\/\//, "")}</span> and enter the PIN
+            </p>
+            <p className="font-mono text-5xl font-bold tracking-[0.3em] md:text-7xl">{qr.code}</p>
+          </div>
+        ) : (
+          qr && <p className="font-mono text-sm break-all text-neutral-500 md:text-base">{qr.link.replace(/^https?:\/\//, "")}</p>
+        )}
       </div>
     </div>
   );
