@@ -264,7 +264,7 @@ export function MachineDetailPage() {
                 {!m.qr.code
                   ? "Permanent: print it or show it on a screen."
                   : m.mode === "auto"
-                    ? "Scan the QR or enter the code at the link. New code every day; viewers who are in keep watching."
+                    ? "Scan the QR or enter the code at the link. New code every day; anyone already watching stays on."
                     : "Scan the QR or enter the code at the link. New code each time sharing starts."}
               </CardDescription>
             </CardHeader>
@@ -278,7 +278,7 @@ export function MachineDetailPage() {
                   <p className="text-center text-sm text-muted-foreground">
                     Code <span className="font-mono text-xl font-semibold tracking-[0.2em] text-foreground">{m.qr.code}</span>
                   </p>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="flex flex-wrap gap-2 [&>*]:flex-1">
                     <Button
                       variant="outline"
                       size="sm"
