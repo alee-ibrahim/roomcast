@@ -2,6 +2,8 @@
 
 use super::gpu::Gpu;
 use anyhow::{Context, Result};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
@@ -17,8 +19,11 @@ use windows::core::{IInspectable, Interface, factory};
 pub struct Capture {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
+    _item: GraphicsCaptureItem,
     pub width: u32,
     pub height: u32,
+    /// Set when Windows closes the capture item (display removed, window closed, capture revoked).
+    pub closed: Arc<AtomicBool>,
 }
 
 impl Capture {
@@ -73,8 +78,14 @@ impl Capture {
             frame.Close()?;
             Ok(())
         }))?;
+        let closed = Arc::new(AtomicBool::new(false));
+        let flag = closed.clone();
+        item.Closed(&TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+            flag.store(true, Ordering::Relaxed);
+            Ok(())
+        }))?;
         session.StartCapture()?;
-        Ok(Self { session, pool, width: size.Width as u32, height: size.Height as u32 })
+        Ok(Self { session, pool, _item: item, width: size.Width as u32, height: size.Height as u32, closed })
     }
 }
 

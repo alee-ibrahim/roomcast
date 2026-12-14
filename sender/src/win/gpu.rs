@@ -77,6 +77,58 @@ pub fn staging_texture(gpu: &Gpu, width: u32, height: u32) -> Result<ID3D11Textu
     )
 }
 
+/// CPU-readable copy of the staging texture, for the black-picture watchdog (read every few seconds).
+pub struct BlackProbe {
+    readback: ID3D11Texture2D,
+    width: u32,
+    height: u32,
+}
+
+impl BlackProbe {
+    pub fn new(gpu: &Gpu, width: u32, height: u32) -> Result<Self> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        let mut tex = None;
+        unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut tex)) }.context("readback texture")?;
+        Ok(Self { readback: tex.ok_or_else(|| anyhow!("no texture"))?, width, height })
+    }
+
+    /// True when every pixel of a 32x18 grid over `source` is (near) black.
+    pub fn is_black(&self, gpu: &Gpu, source: &ID3D11Texture2D) -> Result<bool> {
+        unsafe {
+            gpu.context.CopyResource(&self.readback, source);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            gpu.context.Map(&self.readback, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).context("map readback")?;
+            let base = mapped.pData as *const u8;
+            let pitch = mapped.RowPitch as usize;
+            let mut black = true;
+            'grid: for gy in 0..18u32 {
+                let y = ((gy * 2 + 1) * self.height / 36) as usize;
+                for gx in 0..32u32 {
+                    let x = ((gx * 2 + 1) * self.width / 64) as usize;
+                    let p = base.add(y * pitch + x * 4);
+                    if *p > 16 || *p.add(1) > 16 || *p.add(2) > 16 {
+                        black = false;
+                        break 'grid;
+                    }
+                }
+            }
+            gpu.context.Unmap(&self.readback, 0);
+            Ok(black)
+        }
+    }
+}
+
 /// Staging texture -> NV12 output textures of one size (a small pool, the encoder holds some of them).
 pub struct Converter {
     video_context: ID3D11VideoContext,
