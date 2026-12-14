@@ -6,7 +6,6 @@ import {
   Room,
   RoomEvent,
   Track,
-  VideoQuality,
 } from "livekit-client";
 
 /**
@@ -82,8 +81,9 @@ export class RoomPlayer {
     this.#pending = want;
     try {
       const track = await this.#subscribe(pub, 15_000);
-      // Ask for the top layer explicitly (without adaptiveStream nothing else tells the SFU what we want).
-      pub.setVideoQuality(VideoQuality.HIGH);
+      // Ask for the top layer by size (the request adaptiveStream used to send, which LiveKit maps to the largest
+      // layer); setVideoQuality(HIGH) did not: with two rids (h, f) the SFU kept this viewer on h.
+      pub.setVideoDimensions({ width: 4096, height: 4096 });
       if (this.#want !== want) {
         pub.setSubscribed(false);
         return;
