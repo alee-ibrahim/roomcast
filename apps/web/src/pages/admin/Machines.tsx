@@ -240,7 +240,7 @@ export function MachinesPage() {
     <AdminShell>
       <PageHeader
         title="Machines"
-        description="Each machine runs the tray app and has a permanent link and QR code."
+        description="Each machine runs the tray app and shares into its room."
         actions={
           <Button onClick={() => setAdding(true)}>
             <PlusIcon /> Add machine
