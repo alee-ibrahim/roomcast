@@ -50,7 +50,9 @@ SDK would bring libwebrtc and its own encoders).
 
 ### Layers: 1080p + 720p only (v0.1.2)
 
-Two simulcast layers, rids `h` (720p, ~1.2 Mbps) and `f` (full, up to 1080p, ~2.5–3 Mbps); no 360p layer and no option
+Two simulcast layers, rids `h` (720p, 2.4 Mbps mean / 3.2 peak) and `f` (full, up to 1080p, 6 / 8 Mbps; v0.1.3:
+peak-constrained VBR, long GOP with keyframes on request, so a static slide converges to sharp text at ~1–3.5 Mbps
+instead of blurring with every 2 s keyframe at 3 Mbps CBR); no 360p layer and no option
 for one (screen text is unreadable below 720p). Screen content keeps resolution under congestion and loses frame rate
 instead: encoders get the display-remoting scenario, the sender drops frames rather than scaling, the CI publisher uses
 `contentHint = "text"` + `maintain-resolution`, and phones request layers by device pixels
@@ -94,8 +96,8 @@ All ~10 rooms use **one** server (LiveKit + app + Postgres + Caddy) on the venue
 | | Sizing |
 |---|---|
 | Work | forwarding only (no decoding/encoding): SRTP + packet routing per viewer |
-| Load | 4 live shares × 30–100 viewers × ≤ 3 Mbps = 360 Mbps – 1.2 Gbps egress; ingest ~5 Mbps per share |
-| Box | 4–8 cores, 8 GB RAM, **1 GbE minimum, 2.5 GbE recommended** for the 100-viewer case; SSD for Postgres |
+| Load | 4 live shares × 30–100 viewers × ~1–3.5 Mbps (slides; up to 8 Mbps peak for video) = 120 Mbps – 1.4 Gbps egress, worst case 3.2 Gbps; ingest ~10 Mbps peak per share |
+| Box | 4–8 cores, 8 GB RAM, **2.5 GbE recommended** (1 GbE for slides-only rooms); SSD for Postgres |
 | CPU budget | LiveKit forwards a few hundred 3 Mbps subscribers per core; ~2–4 cores busy at the 400-viewer peak |
 
 **Standby / spare**: a second identical box (or VM) with the same compose files and `.env`, Postgres restored nightly
@@ -114,8 +116,8 @@ spare (or give the spare the primary's IP) and `docker compose up -d`; tray apps
 | HTTPS | testing: `tls internal` (Caddy local CA); events: real domain → LAN IP with a DNS-01 certificate (domain decided later) | automatic certificates |
 | Access | pairing code (default) or off | pairing code |
 
-LAN: guest Wi-Fi and all machines reach the server on TCP 443/80, **UDP 7882**, **TCP 7881**; ~3 Mbps of Wi-Fi
-airtime per viewer on good Wi-Fi (weaker phones get the 720p layer, ~1.2 Mbps, automatically).
+LAN: guest Wi-Fi and all machines reach the server on TCP 443/80, **UDP 7882**, **TCP 7881**; ~1–3.5 Mbps of Wi-Fi
+airtime per viewer for slides, up to 8 Mbps for video (weaker phones get the 720p layer, ≤ 3.2 Mbps, automatically).
 Cloud: public IPv4 with TCP 80/443, UDP 7882, TCP 7881 (+ optional TURN TLS 5349 / UDP 3478).
 
 ## 7. Measurement and testing (priority)

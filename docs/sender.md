@@ -41,9 +41,19 @@ shows the PC's, and its disconnect actions act on the PC's channel.
 
 ## Quality and load
 
-Two simulcast layers: the full picture (up to 1920 on the long side, ~3 Mbps) and 720p (~1.2 Mbps, 40 % of
-`bitrate_kbps`). Nothing smaller: below 720p screen text is unreadable. A source of 720p or less is sent as one layer, and
-`simulcast = false` always sends one. Screen content keeps its resolution under congestion: the encoders are tuned for
+Two simulcast layers: the full picture (up to 1920 on the long side, 6 Mbps mean / 8 Mbps peak) and 720p (2.4 / 3.2
+Mbps, 40 % of `bitrate_kbps`). Nothing smaller: below 720p screen text is unreadable. A source of 720p or less is sent as one layer, and
+`simulcast = false` always sends one.
+
+Sharp text: peak-constrained VBR (the bitrate is a ceiling; a static slide converges to sharp text and then needs
+~1–3.5 Mbps, video and animations use up to the peak), a long GOP (keyframes only when a viewer or the relay asks for
+one, at most 4 per second, plus one every 20 s as a safety net) and, after each change, a second of full-frame-rate
+refinement so a new slide is sharp within about a second. `bitrate_kbps = 3000` (the default before 0.1.3, written by
+the old template) is read as 6000; set another value to keep a lower bitrate. Text is captured at the display's native
+resolution (no scaling for a 1080p screen); chroma is 4:2:0 (what phones decode), so thin coloured text is slightly
+softer than black text.
+
+Screen content keeps its resolution under congestion: the encoders are tuned for
 screen content (Media Foundation display-remoting scenario: NVENC, Quick Sync, AMF) and the sender drops frames rather
 than lowering the resolution; a phone moves to 720p only when its own connection cannot take the full layer. Phones
 ask for layers by their screen's device pixels, so a phone normally gets the full layer. The app runs at below-normal priority with its own GPU device at

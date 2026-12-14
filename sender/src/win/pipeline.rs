@@ -313,10 +313,16 @@ fn run_layer(job: LayerJob, slot: Arc<RwLock<Option<ID3D11Texture2D>>>) -> Resul
     // Static screens produce no new frames; repeat the last one at 5 fps so the encoder keeps producing (and can
     // answer keyframe requests) and new viewers get a picture.
     let repeat_after = Duration::from_millis(200);
-    // Keyframes: on request (PLI/FIR from the SFU, e.g. when it moves a viewer to this layer), at most every
-    // 250 ms, and every 2 s regardless as a safety net.
+    // After a change (new slide), repeat at the full frame rate for a moment: each repeat lets the encoder refine
+    // the text it could not afford in the first frame, so a new slide is sharp within ~1 s instead of ~5 s.
+    let refine_for = Duration::from_secs(1);
+    // Keyframes: on request (PLI/FIR from the SFU, e.g. when a viewer joins or moves to this layer), at most every
+    // 250 ms, and every 20 s regardless as a safety net. Not more often: each keyframe of a text slide restarts its
+    // quality from what one frame's bits allow (with a 2 s interval the text visibly blurred every 2 s).
+    let keyframe_safety = Duration::from_secs(20);
     let mut last_idr = Instant::now();
     let mut last_input = Instant::now() - repeat_after;
+    let mut last_change = Instant::now();
     let mut last_seen = 0u64;
     let in_flight: Mutex<VecDeque<(i64, Instant)>> = Mutex::new(VecDeque::new());
 
@@ -324,7 +330,7 @@ fn run_layer(job: LayerJob, slot: Arc<RwLock<Option<ID3D11Texture2D>>>) -> Resul
         let since_idr = last_idr.elapsed();
         let requested = since_idr >= Duration::from_millis(250)
             && job.sink.keyframe_request.get(job.index).is_some_and(|k| k.swap(false, Ordering::Relaxed));
-        if requested || since_idr >= Duration::from_secs(2) {
+        if requested || since_idr >= keyframe_safety {
             encoder.force_keyframe();
             last_idr = Instant::now();
         }
@@ -337,13 +343,17 @@ fn run_layer(job: LayerJob, slot: Arc<RwLock<Option<ID3D11Texture2D>>>) -> Resul
                 if since < frame_interval {
                     std::thread::sleep(frame_interval - since);
                 }
+                let repeat = if last_change.elapsed() < refine_for { frame_interval } else { repeat_after };
                 let n = {
                     let guard = job.signal.counter.lock().ok()?;
-                    let (guard, _) =
-                        job.signal.cv.wait_timeout_while(guard, Duration::from_millis(50), |n| *n == last_seen).ok()?;
+                    let wait = repeat.min(Duration::from_millis(50));
+                    let (guard, _) = job.signal.cv.wait_timeout_while(guard, wait, |n| *n == last_seen).ok()?;
                     *guard
                 };
-                if n != last_seen || last_input.elapsed() >= repeat_after {
+                if n != last_seen || last_input.elapsed() >= repeat {
+                    if n != last_seen {
+                        last_change = Instant::now();
+                    }
                     last_seen = n;
                     last_input = Instant::now();
                     // Read lock: the capture thread does not overwrite the staging texture during the blit.

@@ -49,7 +49,7 @@ pub struct Config {
     pub height: u32,
     #[serde(default = "default_fps")]
     pub fps: u32,
-    /// Bitrate of the full-size layer
+    /// Mean bitrate of the full-size layer (peak-constrained VBR, peak 4/3 of this)
     #[serde(default = "default_bitrate")]
     pub bitrate_kbps: u32,
     /// Also send a 720p layer so a phone that cannot take the full picture gets that instead
@@ -81,8 +81,11 @@ fn default_fps() -> u32 {
     30
 }
 fn default_bitrate() -> u32 {
-    3000
+    6000
 }
+/// The default before 0.1.3. Every config written from the old template has it, so it is read as the new default
+/// (3 Mbps is too little for 1080p text: keyframes blurred the slide); any other value is kept as set.
+const OLD_DEFAULT_BITRATE: u32 = 3000;
 fn default_qr_size() -> u32 {
     22
 }
@@ -112,7 +115,7 @@ display = 0
 width = 0
 height = 0
 fps = 30
-bitrate_kbps = 3000
+bitrate_kbps = 6000
 simulcast = true
 
 # QR code on the shared screen while sharing (never part of the stream).
@@ -137,7 +140,10 @@ pub fn path() -> PathBuf {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
-        let cfg: Config = toml::from_str(text).context("sender.toml is not valid")?;
+        let mut cfg: Config = toml::from_str(text).context("sender.toml is not valid")?;
+        if cfg.bitrate_kbps == OLD_DEFAULT_BITRATE {
+            cfg.bitrate_kbps = default_bitrate();
+        }
         cfg.validate()?;
         Ok(cfg)
     }
@@ -280,13 +286,23 @@ mod tests {
         let cfg = Config::parse(&filled()).unwrap();
         let l = cfg.layers(1080, 1920);
         assert_eq!(l.iter().map(|x| x.rid).collect::<Vec<_>>(), vec!["h", "f"]);
-        assert_eq!((l[0].width, l[0].height, l[0].kbps), (720, 1280, 1200));
-        assert_eq!((l[1].width, l[1].height, l[1].kbps), (1080, 1920, 3000));
+        assert_eq!((l[0].width, l[0].height, l[0].kbps), (720, 1280, 2400));
+        assert_eq!((l[1].width, l[1].height, l[1].kbps), (1080, 1920, 6000));
         // A 720p source (or smaller) is sent as one layer.
         assert_eq!(cfg.layers(1280, 720).len(), 1);
         let mut single = cfg.clone();
         single.simulcast = false;
         assert_eq!(single.layers(1080, 1920).len(), 1);
+    }
+
+    #[test]
+    fn old_default_bitrate_is_upgraded() {
+        let old = filled().replace("bitrate_kbps = 6000", "bitrate_kbps = 3000");
+        assert_eq!(Config::parse(&old).unwrap().bitrate_kbps, 6000);
+        let custom = filled().replace("bitrate_kbps = 6000", "bitrate_kbps = 4000");
+        assert_eq!(Config::parse(&custom).unwrap().bitrate_kbps, 4000);
+        let unset = filled().replace("bitrate_kbps = 6000\n", "");
+        assert_eq!(Config::parse(&unset).unwrap().bitrate_kbps, 6000);
     }
 
     #[test]

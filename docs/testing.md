@@ -49,6 +49,12 @@ scenarios). It starts the real stack with host networking on a GitHub runner and
 - scenarios: baseline, 30 viewers, 100 viewers, `tc netem` 20±5 ms + 1 % loss, 50±20 ms + 3 % loss (applied to the
   loopback, so each figure includes the delay twice: publisher → relay and relay → viewer).
 
+Then `apps/web/e2e/sharpness.spec.ts` publishes a static 1920×1080 slide with 14–28 px text (same layers and
+bitrates as the sender) and opens the viewer on a phone-sized screen (390×844 at 3×). After 12 s it grabs the decoded
+frame and compares the text area with the slide drawn in the same browser. It fails unless the phone gets the full
+1080p layer and the text reaches the PSNR / SSIM gate (`SHARPNESS_MIN_PSNR`, `SHARPNESS_MIN_SSIM`); the crops are in
+the artifact (`sharpness-decoded.png`, `sharpness-reference.png`).
+
 The report (`report.md`, `report.json`, stack logs) is the `latency-report` artifact and the job summary.
 
 The CI publisher uses the browser's software encoder, so CI measures relay + network + player behaviour; the
