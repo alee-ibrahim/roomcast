@@ -1,5 +1,5 @@
 import { ActivityIcon, Loader2Icon, Maximize2Icon, Minimize2Icon, MonitorOffIcon, QrCodeIcon, ZoomOutIcon } from "lucide-react";
-import { RoomEvent } from "livekit-client";
+import { ConnectionError, RoomEvent } from "livekit-client";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { Badge } from "@/components/ui/badge";
@@ -63,6 +63,28 @@ function viewerId(): string {
   }
 }
 
+/** Why "Connecting…" does not end, by the step that fails (shown after a few failed tries). */
+type Issue = "unsupported" | "server" | "signal" | "media";
+
+const ISSUES: Record<Issue, { title: string; body: string }> = {
+  unsupported: { title: "This browser cannot play the stream", body: "Open the link in Safari or Chrome." },
+  server: { title: "Can't reach the server", body: "Check that the phone is on the venue Wi-Fi. Still trying\u2026" },
+  signal: {
+    title: "Can't reach the video server",
+    body: "The page loads but the video connection is refused. On a test server the phone may need to trust its certificate. Still trying\u2026",
+  },
+  media: {
+    title: "Connected, but no picture arrives",
+    body: "The network may block the video traffic (UDP 7882 / TCP 7881). Still trying\u2026",
+  },
+};
+
+function issueOf(e: unknown): Issue {
+  if (typeof RTCPeerConnection === "undefined") return "unsupported";
+  if (e instanceof ConnectionError) return /pc connection/i.test(e.message) ? "media" : "signal";
+  return "server";
+}
+
 class JoinError extends Error {
   constructor(readonly code: string) {
     super(code);
@@ -113,6 +135,8 @@ export function ViewerPage() {
   // in the code form, which is otherwise only a fallback (cookie cleared, link typed without the code).
   const qrTried = useRef(false);
   const [pairError, setPairError] = useState<PairResult | null>(null);
+  // Consecutive failed connection attempts and the step that failed last (cleared once playing).
+  const [issue, setIssue] = useState<{ kind: Issue; tries: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [landscape, setLandscape] = useState(true);
@@ -170,6 +194,7 @@ export function ViewerPage() {
         const p = new RoomPlayer([videoA.current!, videoB.current!], () => {
           setActive(p.activeIndex);
           setPhase("playing");
+          setIssue(null);
           backoff = 1000;
         });
         p.room.on(RoomEvent.Disconnected, () => {
@@ -198,6 +223,8 @@ export function ViewerPage() {
         }
         reconnects.current++;
         setPhase("connecting");
+        const kind = issueOf(e);
+        setIssue((i) => ({ kind, tries: (i?.tries ?? 0) + 1 }));
         timer = window.setTimeout(run, backoff);
         backoff = Math.min(15_000, backoff * 2);
       }
@@ -464,7 +491,14 @@ export function ViewerPage() {
             ) : (
               <>
                 <Loader2Icon className="size-8 animate-spin text-white/60" />
-                <p className="text-sm text-white/70">Connecting…</p>
+                {issue && (issue.tries >= 3 || issue.kind === "unsupported") ? (
+                  <>
+                    <p className="text-base font-medium text-white">{ISSUES[issue.kind].title}</p>
+                    <p className="max-w-xs text-sm text-white/60">{ISSUES[issue.kind].body}</p>
+                  </>
+                ) : (
+                  <p className="text-sm text-white/70">Connecting…</p>
+                )}
               </>
             )}
           </div>
