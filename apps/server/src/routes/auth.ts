@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import * as oidc from "openid-client";
 import { z } from "zod";
 import { type AppEnv, type Deps, RateLimiter, audit, clientIp } from "../context.ts";
+import { decideOidcAdmin } from "../oidc-access.ts";
 import { safeEqual } from "../tokens.ts";
 
 const ADMIN_COOKIE = "rc_admin";
@@ -94,6 +95,8 @@ export function authRoutes(deps: Deps) {
       code_challenge_method: "S256",
       state,
       nonce,
+      // "Use a different account" after a refusal.
+      ...(c.req.query("prompt") === "select_account" ? { prompt: "select_account" } : {}),
     });
     return c.redirect(url.href, 302);
   });
@@ -113,17 +116,15 @@ export function authRoutes(deps: Deps) {
         expectedNonce: st.nonce,
       });
       const claims: Record<string, unknown> = tokens.claims() ?? {};
-      const email = String(claims.email ?? claims.preferred_username ?? claims.upn ?? "").toLowerCase();
-      const name = String(claims.name ?? email);
-      const groupsRaw = claims[cfg.OIDC_GROUPS_CLAIM];
-      const groups = Array.isArray(groupsRaw) ? groupsRaw.map(String) : [];
-      const allowed =
-        (email !== "" && cfg.adminEmails.includes(email)) || groups.some((g) => cfg.adminGroups.includes(g));
-      if (!allowed) {
-        await audit(db, email || "unknown", "admin.login_denied", null);
-        return c.redirect("/admin/login?error=forbidden", 302);
+      const decision = decideOidcAdmin(cfg, claims);
+      if (!decision.ok) {
+        await audit(db, decision.email || "unknown", "admin.login_denied", null, { reason: decision.reason });
+        if (decision.reason === "groups_overage") {
+          console.warn("OIDC: groups claim missing (overage); send only groups assigned to the application");
+        }
+        return c.redirect(`/admin/login?error=${decision.reason}`, 302);
       }
-      await issue(c, email, name, `oidc:${String(claims.sub)}`);
+      await issue(c, decision.email, decision.name, `oidc:${String(claims.sub)}`);
       return c.redirect("/admin", 302);
     } catch (err) {
       console.error("OIDC callback failed", err);

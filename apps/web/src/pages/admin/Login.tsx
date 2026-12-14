@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { KeyRoundIcon, Loader2Icon } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,9 @@ import { Separator } from "@/components/ui/separator";
 import { ApiError, api, type AuthConfig } from "@/lib/api";
 
 const MESSAGES: Record<string, string> = {
-  forbidden: "Your account is not allowed to manage roomcast.",
+  forbidden: "Your account is not allowed to manage roomcast. Ask an administrator to add you to an allowed group.",
+  groups_overage:
+    "Your sign-in did not include your groups (you are in too many). Ask the administrator to send only the groups assigned to the application.",
   expired: "The sign-in took too long. Try again.",
   sso: "Single sign-on failed. Try again.",
   invalid_credentials: "Wrong email or password.",
@@ -27,6 +29,13 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(params.get("error") ?? "");
   const next = params.get("next")?.startsWith("/admin") ? params.get("next")! : "/admin";
+  const refused = error === "forbidden" || error === "groups_overage";
+  const signedOut = params.has("signed_out");
+  // SSO is the only way in: go straight to the identity provider, except after a sign-out or an error.
+  const autoSso = Boolean(cfg.data?.oidc && !cfg.data.local && !error && !signedOut);
+  useEffect(() => {
+    if (autoSso) location.assign("/api/auth/oidc/start");
+  }, [autoSso]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -56,10 +65,21 @@ export function LoginPage() {
               <AlertDescription>{MESSAGES[error] ?? "Sign-in failed."}</AlertDescription>
             </Alert>
           )}
+          {signedOut && !error && (
+            <Alert>
+              <AlertDescription>You are signed out.</AlertDescription>
+            </Alert>
+          )}
           {cfg.data?.oidc && (
-            <Button size="lg" className="w-full" nativeButton={false} render={<a href="/api/auth/oidc/start" />}>
-              <KeyRoundIcon />
-              {cfg.data.oidcLabel}
+            <Button
+              size="lg"
+              className="w-full"
+              disabled={autoSso}
+              nativeButton={false}
+              render={<a href={refused ? "/api/auth/oidc/start?prompt=select_account" : "/api/auth/oidc/start"} />}
+            >
+              {autoSso ? <Loader2Icon className="animate-spin" /> : <KeyRoundIcon />}
+              {refused ? "Use a different account" : cfg.data.oidcLabel}
             </Button>
           )}
           {cfg.data?.oidc && cfg.data.local && <Separator />}
