@@ -41,7 +41,8 @@ for (const w of WIDTHS) {
       ["01d-login-sso-groups-overage", "error=groups_overage", "Use a different account"],
     ] as const) {
       await page.goto(`/admin/login?${query}`);
-      await page.getByRole("link", { name: button }).waitFor({ timeout: 20_000 });
+      // Base UI renders the <a> with role="button"
+      await page.getByRole("button", { name: button }).waitFor({ timeout: 20_000 });
       await expect(page.getByLabel("Password")).toHaveCount(0);
       await shot(page, name, w);
     }
