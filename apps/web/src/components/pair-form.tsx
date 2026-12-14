@@ -81,11 +81,11 @@ export function PairForm({
         autoCapitalize="characters"
         spellCheck={false}
         maxLength={9}
-        placeholder="ABC123"
+        placeholder="7KPH"
         className="h-12 border-white/20 bg-white/10 text-center font-mono text-2xl tracking-[0.3em] text-white uppercase placeholder:text-white/25 md:text-2xl"
       />
       {error && error !== "ok" && <p className="text-sm text-red-300">{MESSAGES[error]}</p>}
-      <Button type="submit" className="h-11 w-full" disabled={busy || code.replace(/[\s-]/g, "").length < 6}>
+      <Button type="submit" className="h-11 w-full" disabled={busy || code.replace(/[\s-]/g, "").length < 4}>
         {busy && <Loader2Icon className="animate-spin" />} Watch
       </Button>
     </form>

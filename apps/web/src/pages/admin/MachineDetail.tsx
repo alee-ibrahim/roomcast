@@ -279,6 +279,15 @@ export function MachineDetailPage() {
               <p className="text-center font-mono text-xs break-all text-muted-foreground">{m.qr.link.replace(/^https?:\/\//, "")}</p>
               {m.qr.code && (
                 <>
+                  <div className="flex items-center justify-center gap-3 rounded-lg border p-2">
+                    <span className="text-xs text-muted-foreground">PIN</span>
+                    <span className="font-mono text-2xl font-semibold tracking-[0.25em]" aria-label={`PIN ${m.qr.code.split("").join(" ")}`}>
+                      {m.qr.code}
+                    </span>
+                  </div>
+                  <p className="text-center text-xs text-muted-foreground">
+                    QR not scanning? Open <span className="font-mono break-all">{(m.qr.base ?? m.qr.link).replace(/^https?:\/\//, "")}</span> and type the PIN.
+                  </p>
                   <div className="flex flex-wrap gap-2 [&>*]:flex-1">
                     <Button
                       variant="outline"

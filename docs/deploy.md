@@ -52,7 +52,7 @@ certificates). Open TCP 80/443, **UDP 7882** and **TCP 7881**.
 
 ## Access
 
-`ACCESS_MODE=pairing` (default): each channel has a 6-character code shown under its QR (tray overlay, entrance
+`ACCESS_MODE=pairing` (default): each channel has a 4-character code (PIN) shown next to its QR (tray overlay, entrance
 display, admin). Scanning the QR pairs the phone; or open the link and type the code. A paired phone keeps watching,
 with no time limit, until it is disconnected. A presenter gets a new code each time it starts sharing (the previous
 audience is disconnected); always-on machines get one daily at `PAIRING_ROTATE_AT` (default `04:00`, server local

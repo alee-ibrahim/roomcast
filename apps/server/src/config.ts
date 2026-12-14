@@ -43,7 +43,7 @@ const schema = z.object({
   /** local (venue LAN server, the default) or cloud (public VPS). Informational (shown in the admin). */
   ROOMCAST_MODE: z.enum(["local", "cloud"]).default("local"),
   /**
-   * Who may watch. pairing (default): a 6-character code per channel (in the QR, on the screen); a viewer enters it
+   * Who may watch. pairing (default): a 4-character code (PIN) per channel (in the QR, on the screen); a viewer enters it
    * once and keeps watching until disconnected. off: anyone who can reach the server.
    */
   ACCESS_MODE: z.enum(["off", "pairing"]).default("pairing"),
@@ -73,6 +73,8 @@ const schema = z.object({
   STUN_SERVER: z.string().default("stun.cloudflare.com:3478"),
   /** Viewer joins per client address per minute. Behind a tunnel a whole venue can share one address. */
   JOIN_RATE_LIMIT: z.coerce.number().int().min(1).default(60),
+  /** Wrong pairing codes per channel per minute (all addresses together) before its code entry locks for 60 s. */
+  PAIR_CHANNEL_LIMIT: z.coerce.number().int().min(1).default(30),
   /** Trust X-Forwarded-For (behind a reverse proxy / tunnel). */
   TRUST_PROXY: z.stringbool().default(true),
   /** Fake relay state (no LiveKit) for demos and UI screenshots. */

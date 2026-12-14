@@ -13,7 +13,7 @@ import {
   qrInfo,
   sessionValid,
 } from "../channels.ts";
-import { type Deps, RateLimiter, audit, clientIp } from "../context.ts";
+import { type Deps, PairGuard, RateLimiter, audit, clientIp } from "../context.ts";
 import type { MachineRow, ViewerSessionRow } from "../db.ts";
 import type { ChannelLive } from "../live.ts";
 import { lkRoom, sourceIdentity, viewerIdentity } from "../livekit.ts";
@@ -86,9 +86,10 @@ export function viewerRoutes(deps: Deps) {
   const { cfg, db, relay, live, signer, ice } = deps;
   const app = new Hono();
   const joinLimiter = new RateLimiter(cfg.JOIN_RATE_LIMIT, 60_000);
-  // Code guesses: 10 wrong ones a minute per address (31^6 ≈ 900 million codes). Right codes do not count, so a
-  // roomful of phones behind one NAT address can all pair at once.
-  const pairLimiter = new RateLimiter(10, 60_000);
+  // Code guesses (31^4 ≈ 920,000 codes): 10 wrong ones a minute per address, and per channel 30 wrong ones a minute
+  // across all addresses lock its code entry for 60 s (PairGuard). Right codes do not count, so a roomful of phones
+  // behind one NAT address can all pair at once.
+  const pairGuard = new PairGuard(10, cfg.PAIR_CHANNEL_LIMIT, 60_000);
   const enrollLimiter = new RateLimiter(10, 60_000);
 
   /**
@@ -126,17 +127,18 @@ export function viewerRoutes(deps: Deps) {
     c.header("cache-control", "no-store");
     const code = c.req.param("code");
     const ip = clientIp(c, cfg.TRUST_PROXY);
-    if (pairLimiter.blocked(ip)) return c.json({ error: "busy" }, 429);
+    if (!pairGuard.mayTry(ip, null)) return c.json({ error: "busy" }, 429);
     const m = await machineByCode(db, code);
     if (!m) {
-      pairLimiter.allow(ip);
+      pairGuard.wrong(ip, null);
       return c.json({ error: "not_found" }, 404);
     }
+    if (!pairGuard.mayTry(ip, m.id)) return c.json({ error: "busy" }, 429);
     if (!cfg.pairing) return c.json({ ok: true });
     const body = (await c.req.json().catch(() => ({}))) as { code?: unknown };
     const typed = normalizePairingCode(typeof body.code === "string" ? body.code : "");
     if (!typed || !m.pairing_code || !safeEqual(typed, m.pairing_code)) {
-      pairLimiter.allow(ip);
+      pairGuard.wrong(ip, m.id);
       return c.json({ error: "wrong_code" }, 401);
     }
     const id = randomUUID();
