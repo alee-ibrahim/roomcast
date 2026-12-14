@@ -52,12 +52,29 @@ certificates). Open TCP 80/443, **UDP 7882** and **TCP 7881**.
 
 ## Access
 
-`ACCESS_MODE=pairing` (default): each channel has a 4-character code (PIN) shown next to its QR (tray overlay, entrance
+`ACCESS_MODE=pairing` (default): each channel has a 4-character code (PIN) shown next to its QR (QR window, entrance
 display, admin). Scanning the QR pairs the phone; or open the link and type the code. A paired phone keeps watching,
 with no time limit, until it is disconnected. A presenter gets a new code each time it starts sharing (the previous
 audience is disconnected); always-on machines get one daily at `PAIRING_ROTATE_AT` (default `04:00`, server local
 time: set `TZ` on the app container), and viewers who are in keep watching. The tray menu and the admin have
 "Disconnect all viewers" and "Disconnect all & new code". `ACCESS_MODE=off`: anyone who can reach the server watches.
+
+The start page (`https://<host>/`) asks only for the PIN: PINs are unique among active channels, so the PIN finds
+the channel, pairs the phone and opens `/s/<channel>` (no code in the address bar). Older 6-character codes still
+work there and in their links until they rotate.
+
+Guessing is limited three ways, all counting wrong codes only (a roomful of phones behind one address pairs at once):
+10 a minute per address; 30 a minute per channel across all addresses (`PAIR_CHANNEL_LIMIT`), which locks that
+channel's code entry for 60 s; and 30 a minute on the start page across all addresses (`PAIR_GLOBAL_LIMIT`), which
+pauses the start page for 60 s. While locked, an address with no wrong code of its own still gets in (QR scans,
+people typing the right PIN), so a guesser spread over many addresses gets at most one try per address per lock.
+
+The math: there are 31^4 = 923,521 PINs. With N active channels a random guess on the start page hits some channel
+with p = N / 923,521 (N = 20: about 1 in 46,000). The global cap allows about 30 guesses a minute (plus one per never-seen address while paused) however
+many addresses are used, so finding any channel takes about 923,521 / (30 × N) minutes on average: about 1,540
+minutes (1 day) for N = 20, 10 days for N = 2. On a single channel's link the per-channel cap gives about 11 days on
+average. Always-on PINs rotate daily (`PAIRING_ROTATE_AT`) and presenters get a new one per session, and a lucky hit
+only lets someone watch what is already on the room's screen; "Disconnect all & new code" ends it.
 
 ## Viewers off the venue network (TURN, no inbound ports)
 

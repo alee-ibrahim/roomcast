@@ -124,6 +124,15 @@ for (const w of WIDTHS) {
     const p = await ctx.newPage();
     await p.goto("/");
     await shot(p, "11-home", w);
+    // Start page: a wrong PIN shows the error; a right one (press-pc, see seed-demo.ts) pairs and opens the screen.
+    await p.getByLabel("Code").fill("AAAA");
+    await p.getByText("No screen has this code").waitFor({ timeout: 20_000 });
+    await shot(p, "11b-home-wrong-code", w);
+    await p.getByLabel("Code").fill("");
+    await p.getByLabel("Code").fill("r3sv");
+    await p.waitForURL("**/s/press-pc", { timeout: 20_000 });
+    expect(new URL(p.url()).pathname).toBe("/s/press-pc");
+    await expect(p.getByRole("link", { name: /admin/i })).toHaveCount(0);
     // Pairing (seeded codes, see seed-demo.ts): no session -> code form; a wrong QR code -> form with the error.
     await p.goto("/s/k7m2");
     await p.getByText("Enter the code on the screen").waitFor({ timeout: 20_000 });
