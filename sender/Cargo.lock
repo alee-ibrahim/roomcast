@@ -1932,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "roomcast-sender"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "minisign-verify",
