@@ -11,6 +11,8 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 
 const CHANNEL = process.env.CHANNEL ?? "hall-pc";
 const TOKEN = process.env.SEED_DEVICE_TOKEN ?? "";
+/** hall-pc's pairing code from seed-demo.ts (the phone pairs through the QR link, like a scan). */
+const PAIRING = process.env.PAIRING_CODE ?? "7KPH3D";
 const OUT = process.env.RESULTS_DIR ?? "latency-results";
 const MIN_PSNR = Number(process.env.SHARPNESS_MIN_PSNR ?? 37.5); // CI measured 39.5 dB (2026-12-14)
 const MIN_SSIM = Number(process.env.SHARPNESS_MIN_SSIM ?? 0.99); // CI measured 0.9956
@@ -225,7 +227,7 @@ test("text sharpness at the phone", async ({ browser }) => {
 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   const viewer = await ctx.newPage();
-  await viewer.goto(`/s/${CHANNEL}?diag=1`);
+  await viewer.goto(`/s/${CHANNEL}?c=${PAIRING}&diag=1`);
   await viewer.evaluate(`window.__drawSlide = ${drawSlide.toString()}`);
   await viewer.waitForFunction(() => [...document.querySelectorAll("video")].some((e) => e.videoWidth > 0 && !e.paused), null, { timeout: 30_000 });
   await new Promise((r) => setTimeout(r, SETTLE_S * 1000));
