@@ -19,6 +19,8 @@ interface ChannelState {
   source: string | null;
   identity: string | null;
   online: boolean;
+  /** the machine's screen is locked (it sends nothing until it is unlocked) */
+  locked?: boolean;
 }
 
 interface JoinInfo extends ChannelState {
@@ -440,8 +442,14 @@ export function ViewerPage() {
             {phase === "waiting" ? (
               <>
                 <MonitorOffIcon className="size-8 text-white/50" />
-                <p className="text-base font-medium text-white">Waiting for the screen to be shared</p>
-                <p className="max-w-xs text-sm text-white/60">The picture appears here by itself as soon as the screen is shared.</p>
+                <p className="text-base font-medium text-white">
+                  {live?.locked ? "The screen is locked" : "Waiting for the screen to be shared"}
+                </p>
+                <p className="max-w-xs text-sm text-white/60">
+                  {live?.locked
+                    ? "The picture comes back by itself when the computer is unlocked."
+                    : "The picture appears here by itself as soon as the screen is shared."}
+                </p>
               </>
             ) : (
               <>

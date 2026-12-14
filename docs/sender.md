@@ -33,6 +33,15 @@ Set in the admin (machine → Mode). The app shares `display` (and `region`, e.g
 boot, reconnects forever and needs nobody. **Pause** exists for maintenance only. Its code changes daily (server
 `PAIRING_ROTATE_AT`, default 04:00); phones already watching keep watching.
 
+## Locked screen and capture recovery
+
+While the screen is locked (or the console belongs to another session, or the UAC prompt is up) the sender
+sends nothing and reports **Screen locked** in the tray and on the admin page; phones show "The screen is
+locked" instead of a black picture. Unlocking starts a fresh capture within about a second. The capture also
+restarts by itself when the display or window it shares goes away, when the GPU is reset (driver update), and
+once when the picture has been pure black for 5 s while the screen is unlocked (a capture that did not recover;
+a black slide is left alone after that one restart). A resolution change restarts the stream at the new size.
+
 ## Takeover (laptop + PC on one wall)
 
 In the admin, set the laptop to *take over* the PC's link. While the laptop shares, phones on the PC's link see the

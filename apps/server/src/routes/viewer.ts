@@ -88,10 +88,13 @@ export function viewerRoutes(deps: Deps) {
     return { machine: m, session: s };
   }
 
+  /** The machine says its screen is locked (fresh heartbeat): viewers see "screen locked", not "waiting". */
+  const locked = (m: MachineRow) =>
+    m.stats?.status === "Screen locked" && m.stats_at !== null && Date.now() - new Date(m.stats_at).getTime() < 20_000;
   const state = (ch: ChannelLive | undefined, m: MachineRow) =>
     ch
-      ? { room: ch.room, source: ch.source, identity: ch.source ? sourceIdentity(ch.source) : null, online: ch.online }
-      : { room: lkRoom(m.code), source: null, identity: null, online: false };
+      ? { room: ch.room, source: ch.source, identity: ch.source ? sourceIdentity(ch.source) : null, online: ch.online, locked: !ch.online && locked(m) }
+      : { room: lkRoom(m.code), source: null, identity: null, online: false, locked: locked(m) };
 
   // Links from older QR codes / printed signs.
   app.get("/j/:code", (c) => {

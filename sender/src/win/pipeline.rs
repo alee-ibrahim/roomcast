@@ -2,9 +2,10 @@
 //! with reconnects. Runs on its own thread; each layer encodes on its own thread.
 
 use super::capture::Capture;
+use super::desktop;
 use super::displays;
 use super::encoder::Encoder;
-use super::gpu::{Converter, Gpu, staging_texture};
+use super::gpu::{BlackProbe, Converter, Gpu, staging_texture};
 use crate::config::{Config, Layer};
 use crate::whip::{self, FrameSink};
 use anyhow::{Context, Result, anyhow, bail};
@@ -22,6 +23,8 @@ pub enum Status {
     Connecting,
     Streaming,
     Retrying(String),
+    /// Screen locked, secure desktop, or the console belongs to another session: nothing is sent (no black stream).
+    Locked,
     Stopped,
 }
 
@@ -32,6 +35,7 @@ impl Status {
             Status::Connecting => "Connecting to the relay".into(),
             Status::Streaming => "Streaming".into(),
             Status::Retrying(e) => format!("Retrying: {e}"),
+            Status::Locked => "Screen locked".into(),
             Status::Stopped => "Paused".into(),
         }
     }
@@ -52,6 +56,8 @@ pub struct Shared {
     pub encoder: Mutex<Option<String>>,
     pub layers: Mutex<Vec<Layer>>,
     pub display: Mutex<Option<String>>,
+    /// The black-picture watchdog restarted capture once in the current black spell (not again until a picture).
+    pub black_restarted: AtomicBool,
 }
 
 impl Shared {
@@ -66,6 +72,7 @@ impl Shared {
             encoder: Mutex::new(None),
             layers: Mutex::new(Vec::new()),
             display: Mutex::new(None),
+            black_restarted: AtomicBool::new(false),
         })
     }
     fn set(&self, s: Status) {
@@ -103,11 +110,31 @@ pub fn run(cfg: Config, target: Target, shared: Arc<Shared>, stop: Arc<AtomicBoo
     let agent = crate::api::agent();
     let mut backoff = Duration::from_secs(1);
     while !stop.load(Ordering::Relaxed) {
+        if !desktop::screen_available() {
+            // Locked: send nothing (viewers see "screen locked", not a black picture) and start a fresh capture
+            // once the screen is back (a capture session from before the lock can stay black).
+            shared.set(Status::Locked);
+            tracing::info!("screen locked; waiting");
+            while !desktop::screen_available() && !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            tracing::info!("screen unlocked; restarting capture");
+            backoff = Duration::from_secs(1);
+            continue;
+        }
         shared.set(Status::Starting);
         let started = Instant::now();
-        if let Err(e) = session(&cfg, &target, &agent, &shared, &stop) {
-            tracing::warn!("stream stopped: {e:#}");
-            shared.set(Status::Retrying(format!("{e}")));
+        match session(&cfg, &target, &agent, &shared, &stop) {
+            Err(e) if e.is::<Restart>() => {
+                // Capture recovery (screen locked, display gone, GPU reset, black picture): start again now.
+                tracing::info!("restarting capture: {e}");
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!("stream stopped: {e:#}");
+                shared.set(Status::Retrying(format!("{e}")));
+            }
+            Ok(()) => {}
         }
         if stop.load(Ordering::Relaxed) {
             break;
@@ -123,6 +150,18 @@ pub fn run(cfg: Config, target: Target, shared: Arc<Shared>, stop: Arc<AtomicBoo
     }
     shared.set(Status::Stopped);
 }
+
+/// Ends a session to start a fresh capture right away (no backoff): see `run`.
+#[derive(Debug)]
+struct Restart(&'static str);
+
+impl std::fmt::Display for Restart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Restart {}
 
 struct FrameSignal {
     counter: Mutex<u64>,
@@ -198,6 +237,7 @@ fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shar
 
     let staging = staging_texture(&gpu, capture.width, capture.height)?;
     *staging_slot.write().map_err(|_| anyhow!("lock"))? = Some(staging.clone());
+    let probe = BlackProbe::new(&gpu, capture.width, capture.height).ok();
 
     let crop = match region {
         Some(r) => RECT {
@@ -256,8 +296,18 @@ fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shar
 
     let mut was_connected = false;
     let mut ended: Option<anyhow::Error> = None;
+    let mut last_check = Instant::now();
+    let mut black_since: Option<Instant> = None;
     loop {
         std::thread::sleep(Duration::from_millis(100));
+        if last_check.elapsed() >= Duration::from_secs(1) {
+            last_check = Instant::now();
+            if let Some(reason) = needs_restart(&gpu, &capture, &staging_slot, probe.as_ref(), &mut black_since, shared)
+            {
+                ended = Some(Restart(reason).into());
+                break;
+            }
+        }
         let connected = publisher.connected.load(Ordering::Relaxed);
         if connected != was_connected {
             shared.set(if connected { Status::Streaming } else { Status::Connecting });
@@ -293,6 +343,46 @@ fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shar
     }
     net?;
     bail!("relay session ended")
+}
+
+/// Once a second: does the capture need a fresh start? Screen locked (or console taken), display/window gone,
+/// GPU device lost (driver update/reset), or a black picture for 5 s while the screen is ours (a capture that
+/// did not recover by itself; restarted once per black spell, so a genuinely black slide is left alone).
+fn needs_restart(
+    gpu: &Gpu,
+    capture: &Capture,
+    slot: &RwLock<Option<ID3D11Texture2D>>,
+    probe: Option<&BlackProbe>,
+    black_since: &mut Option<Instant>,
+    shared: &Shared,
+) -> Option<&'static str> {
+    if !desktop::screen_available() {
+        return Some("screen locked");
+    }
+    if capture.closed.load(Ordering::Relaxed) {
+        return Some("display or window closed");
+    }
+    if unsafe { gpu.device.GetDeviceRemovedReason() }.is_err() {
+        return Some("GPU device lost");
+    }
+    let black = probe.and_then(|p| {
+        let guard = slot.read().ok()?;
+        p.is_black(gpu, guard.as_ref()?).ok()
+    });
+    match black {
+        Some(true) => {
+            let since = *black_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(5) && !shared.black_restarted.swap(true, Ordering::Relaxed) {
+                return Some("black picture for 5 s");
+            }
+        }
+        Some(false) => {
+            *black_since = None;
+            shared.black_restarted.store(false, Ordering::Relaxed);
+        }
+        None => {}
+    }
+    None
 }
 
 /// One simulcast layer: blit the staging texture to this layer's size, encode, hand frames to the network.

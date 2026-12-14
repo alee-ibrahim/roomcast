@@ -1,5 +1,6 @@
 pub mod app;
 pub mod capture;
+pub mod desktop;
 pub mod displays;
 pub mod encoder;
 pub mod gpu;
