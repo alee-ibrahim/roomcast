@@ -1,26 +1,27 @@
 # roomcast
 
 Meeting-style screen share to phones. A presenter clicks **Share** in the tray app; everyone in the room scans the
-QR code (or opens the short link) and watches that screen on their phone, a quarter to half a second behind. Fixed
-installs such as an LED-wall PC share all the time.
+QR code (or opens the short link, or types the room's PIN on the start page) and watches that screen on their phone,
+a quarter to half a second behind. Fixed installs such as an LED-wall PC start sharing with Windows.
 
-- **Tray app** (`sender/`, Rust, Windows, the main UI): Share a screen / a window / a region, Stop, LIVE indicator with
-  the viewer count, the machine's permanent link and QR (copy, or show on screen). Captures with Windows Graphics Capture,
+- **Tray app** (`sender/`, Rust, Windows, the main UI): Start sharing / a screen / a window / a region, Stop, Share to
+  any room, LIVE indicator with the viewer count, the room's link, QR and PIN (copy, or show in a window). Captures with Windows Graphics Capture,
   encodes two simulcast layers (1080p and 720p) of H.264, tuned for screen content, on the GPU (Quick Sync, NVENC or AMF through Media
   Foundation) and publishes them with WHIP. Low priority, no CPU copies of frames, never touches the show output.
   QR card (QR, short link, PIN) in a window that can go full screen on any screen. Signed auto-updates that never restart while the
   machine is on screen. Starts with Windows; nobody has to set anything up during an event.
 - **Relay**: [LiveKit](https://github.com/livekit/livekit) server; each phone gets the layer its connection and
   screen can take, no transcoding.
-- **App** (`apps/server`, `apps/web`): zero-touch viewer page (`/s/<code>`), takeover (a laptop shows up on the
-  wall PC's link while it shares), admin for setup and monitoring (machines, modes, links/QR, versions, health,
-  viewers with quality and latency), per-session pairing codes (or open links), entrance-display page. Node + Hono, React +
+- **App** (`apps/server`, `apps/web`): zero-touch viewer page (`/s/<room>`), rooms (a room's link, QR and PIN; its
+  machines share into it, the most recent one is shown), admin for setup and monitoring (rooms, machines, links/QR,
+  versions, health, viewers with quality and latency), daily PINs (or open links), start page PIN entry,
+  entrance-display page. Node + Hono, React +
   shadcn/ui, Postgres. One central server for all rooms.
 
 ```
  laptop / media PC ──WHIP simulcast──► LiveKit ──adaptive layer──► phones
           ▲                               ▲
-          └─────── roomcast app ──────────┘  (tokens, machines, links/QR, takeover, admin)
+          └─────── roomcast app ──────────┘  (tokens, rooms, machines, links/QR, admin)
 ```
 
 See [PLAN.md](PLAN.md) for the design, bandwidth and network requirements.

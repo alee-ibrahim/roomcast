@@ -95,7 +95,7 @@ export function ViewersPage() {
                       <span className="ml-1.5 font-mono text-xs text-muted-foreground">{v.ip}</span>
                     </TableCell>
                     <TableCell>
-                      <Link to={`/admin/machines/${v.machineId}`} className="hover:underline">
+                      <Link to={`/admin/rooms/${v.roomId}`} className="hover:underline">
                         {v.channelName}
                       </Link>
                     </TableCell>

@@ -1,10 +1,10 @@
 //! Tray app, the main UI. One Win32 message loop (tray, LIVE pill, QR window) and worker threads for streaming,
-//! heartbeat and updates. Two modes, set per machine in the admin:
-//!  - presenter: Share screen / a window, Stop sharing, LIVE indicator with the viewer count; follows a PowerPoint
-//!    slideshow to its screen while it runs;
-//!  - always-on (auto): shares its configured display all the time (fixed installs such as an LED wall PC).
+//! heartbeat and updates. Every machine works the same: Start sharing (the pinned screen, or the config's display) or
+//! pick a screen / window, Stop sharing, LIVE indicator with the viewer count. Without a screen pinned in the admin the
+//! shared screen follows a PowerPoint slideshow while it runs. "Start sharing automatically when Windows starts" (per
+//! machine, tray and admin) is for PCs that always show their screen, such as an LED wall PC.
 //!
-//! Both: "Show QR code" (a normal window), "Copy viewer link", new link / disconnect everyone,
+//! Also: "Show QR code" (a normal window), "Copy viewer link", new link / disconnect everyone,
 //! Windows notifications for key events. Left-click on the icon opens the QR window (or the setup on first run).
 
 use super::card::CardInfo;
@@ -24,8 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tray_icon::menu::{
-    CheckMenuItem, Icon as MenuIcon, IconMenuItem, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem,
-    Submenu,
+    CheckMenuItem, Icon as MenuIcon, IconMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
 };
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::RECT;
@@ -49,6 +48,8 @@ impl Remote {
 
 struct Stream {
     target: Target,
+    /// room it shares to (None = the machine's own)
+    room: Option<String>,
     stop: Arc<AtomicBool>,
     handle: JoinHandle<()>,
 }
@@ -60,7 +61,7 @@ fn start_stream(cfg: &Config, target: Target, shared: &Arc<Shared>) -> Stream {
         .name("pipeline".into())
         .spawn(move || pipeline::run(c, t, s, st))
         .expect("spawn pipeline");
-    Stream { target, stop, handle }
+    Stream { target, room: cfg.share_room.clone(), stop, handle }
 }
 
 fn stop_stream(stream: Option<Stream>) {
@@ -80,15 +81,50 @@ fn server_action(cfg: Config, action: &'static str, body: serde_json::Value) {
     });
 }
 
-/// Last mode the server gave us, so an always-on machine starts sharing at boot before the first heartbeat.
-fn cached_mode() -> String {
-    std::fs::read_to_string(config::dir().join("mode"))
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "presenter".into())
+/// What to share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Share {
+    /// The screen pinned in the admin, else the config's `display` (Start sharing, auto-start)
+    Default,
+    /// A screen or window picked in the tray
+    Pick(Target),
 }
 
-fn cache_mode(mode: &str) {
-    let _ = std::fs::write(config::dir().join("mode"), mode);
+/// Last auto-start setting the server gave us, so the PC starts sharing at boot before the first heartbeat. Machines
+/// that were always-on before 0.1.9 cached mode "auto".
+fn cached_auto_start() -> bool {
+    std::fs::read_to_string(config::dir().join("auto-start"))
+        .or_else(|_| std::fs::read_to_string(config::dir().join("mode")))
+        .is_ok_and(|s| matches!(s.trim(), "1" | "auto"))
+}
+
+fn cache_auto_start(on: bool) {
+    let _ = std::fs::write(config::dir().join("auto-start"), if on { "1" } else { "0" });
+}
+
+/// Sharing survives an update restart: what was shared is written before applying and read once by the new version.
+fn save_resume(share: &Option<Share>) {
+    let text = match share {
+        Some(Share::Default) => "default".to_string(),
+        Some(Share::Pick(Target::Display { id, name, use_region })) => format!("display\n{id}\n{name}\n{use_region}"),
+        _ => return,
+    };
+    let _ = std::fs::write(config::dir().join("resume-share"), text);
+}
+
+fn take_resume() -> Option<Share> {
+    let path = config::dir().join("resume-share");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let mut lines = text.lines();
+    match lines.next()? {
+        "default" => Some(Share::Default),
+        "display" => {
+            let (id, name) = (lines.next()?.to_string(), lines.next()?.to_string());
+            Some(Share::Pick(Target::Display { id, name, use_region: lines.next() == Some("true") }))
+        }
+        _ => None,
+    }
 }
 
 /// Tray icon: dark tile, white screen outline, status dot.
@@ -243,7 +279,13 @@ fn run_setup(cfg_path: &Path, first_error: Option<String>) -> Option<Config> {
 
 /// The card (QR window) for what the server says this machine's link is now.
 fn card_info(d: &DeviceConfig) -> CardInfo {
-    let name = d.publish_into.as_ref().map(|t| t.name.as_str()).unwrap_or(&d.machine.name);
+    let name = d
+        .share_room
+        .as_ref()
+        .or(d.room.as_ref())
+        .map(|r| r.name.as_str())
+        .or(d.publish_into.as_ref().map(|t| t.name.as_str()))
+        .unwrap_or(&d.machine.name);
     CardInfo::new(name, &d.qr.url, d.qr.base.as_deref(), d.qr.code.as_deref())
 }
 
@@ -297,8 +339,13 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let pin_item = MenuItem::new("", false, None);
     let share_sub = Submenu::new("Share screen", true);
     let window_sub = Submenu::new("Share a window", true);
+    let start_item = MenuItem::new("Start sharing", false, None);
     let stop_item = IconMenuItem::new("Stop sharing", false, glyph(Glyph::Stop), None);
-    let pause_item = CheckMenuItem::new("Pause sharing", true, false, None);
+    let mut auto_start = cached_auto_start();
+    let auto_start_item =
+        CheckMenuItem::new("Start sharing automatically when Windows starts", false, auto_start, None);
+    // "Share to" ▸ every room; the machine's own room is the default (a visiting laptop can share anywhere).
+    let share_to_sub = Submenu::new("Share to", false);
     let qr_item = IconMenuItem::new("Show QR code…", true, glyph(Glyph::Qr), None);
     let copy_item = IconMenuItem::new("Copy viewer link", false, glyph(Glyph::Copy), None);
     let new_link_item = MenuItem::new("New link (disconnects everyone)", false, None);
@@ -324,38 +371,27 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         &update_item,
     ])?;
     let menu = Menu::new();
-    // Grouped sections; presenters get Share / Stop, always-on machines Pause.
-    let layout = |always_on: bool| -> Result<()> {
-        while menu.remove_at(0).is_some() {}
-        let (sep1, sep2, sep3, sep4) = (
-            PredefinedMenuItem::separator(),
-            PredefinedMenuItem::separator(),
-            PredefinedMenuItem::separator(),
-            PredefinedMenuItem::separator(),
-        );
-        let mut items: Vec<&dyn IsMenuItem> = vec![&status_item, &pin_item, &sep1];
-        if always_on {
-            items.push(&pause_item);
-        } else {
-            items.extend([&share_sub as &dyn IsMenuItem, &window_sub, &stop_item]);
-        }
-        items.extend([
-            &sep2 as &dyn IsMenuItem,
-            &qr_item,
-            &copy_item,
-            &sep3,
-            &new_link_item,
-            &disconnect_item,
-            &sep4,
-            &more_sub,
-            &quit_item,
-        ]);
-        menu.append_items(&items)?;
-        Ok(())
-    };
-    let mut mode = cached_mode();
-    let mut laid_out_for = mode == "auto";
-    layout(laid_out_for)?;
+    // Grouped sections: status, sharing, link, viewers, more.
+    menu.append_items(&[
+        &status_item,
+        &pin_item,
+        &PredefinedMenuItem::separator(),
+        &start_item,
+        &share_sub,
+        &window_sub,
+        &stop_item,
+        &share_to_sub,
+        &auto_start_item,
+        &PredefinedMenuItem::separator(),
+        &qr_item,
+        &copy_item,
+        &PredefinedMenuItem::separator(),
+        &new_link_item,
+        &disconnect_item,
+        &PredefinedMenuItem::separator(),
+        &more_sub,
+        &quit_item,
+    ])?;
     let tray: TrayIcon = TrayIconBuilder::new()
         .with_menu(Box::new(menu.clone()))
         .with_menu_on_left_click(false)
@@ -407,7 +443,6 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
 
     // --- workers --------------------------------------------------------------------------------------------
     let shared = Shared::new();
-    let paused = Arc::new(AtomicBool::new(false));
     let remote = Arc::new(Mutex::new(Remote::default()));
     let staged: Arc<Mutex<Option<Staged>>> = Arc::new(Mutex::new(None));
     let check_now = Arc::new(AtomicBool::new(true));
@@ -417,15 +452,17 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let screen_report: Arc<Mutex<serde_json::Value>> = Arc::new(Mutex::new(serde_json::Value::Null));
 
     // Heartbeat every 5 s: reports health (status, what is shared, CPU, GPU encode load, encode time, layers), gets
-    // the mode, link/QR, live state, viewer count and update policy. Clock sync every 10 min.
+    // auto-start, rooms, link/QR, live state, viewer count and update policy. Clock sync every 10 min.
+    // Room the tray shares to ("Share to"), reported so the server sends that room's QR; None = the own room.
+    let share_to_shared: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     {
-        let (remote, cfg_shared, shared, paused, streaming, screen_report) = (
+        let (remote, cfg_shared, shared, streaming, screen_report, share_to_shared) = (
             remote.clone(),
             cfg_shared.clone(),
             shared.clone(),
-            paused.clone(),
             streaming.clone(),
             screen_report.clone(),
+            share_to_shared.clone(),
         );
         std::thread::Builder::new().name("heartbeat".into()).spawn(move || {
             let agent = api::agent();
@@ -441,9 +478,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                     last_frames = frames;
                     last_at = Instant::now();
                     let on = streaming.load(Ordering::Relaxed);
-                    let status = if paused.load(Ordering::Relaxed) {
-                        "Paused".to_string()
-                    } else if !on {
+                    let status = if !on {
                         "Idle".to_string()
                     } else {
                         match shared.status.lock().map(|s| s.clone()) {
@@ -477,6 +512,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                         "encoder": shared.encoder.lock().ok().and_then(|e| e.clone()),
                         "display": shared.display.lock().ok().and_then(|d| d.clone()),
                         "droppedFrames": shared.dropped.load(Ordering::Relaxed),
+                        "shareRoom": share_to_shared.lock().ok().and_then(|g| g.clone()),
                     });
                     if let (Some(h), serde_json::Value::Object(r)) = (health.as_object_mut(), report) {
                         h.extend(r);
@@ -541,15 +577,27 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     }
 
     let mut stream: Option<Stream> = None;
-    // Presenter: what the user chose to share (None = not sharing).
-    let mut share: Option<Target> = None;
+    // What to share (None = not sharing). After an update restart: what was shared before; at Windows start: the
+    // default screen when auto-start is on (cached, then confirmed by the first heartbeat).
+    let mut share: Option<Share> = if updated_from.is_some() { take_resume() } else { None };
+    let mut auto_decided = updated_from.is_some();
+    if !auto_decided && auto_start && cfg.is_some() {
+        share = Some(Share::Default);
+        auto_decided = true;
+    }
+    // Room to share to (code); None = the machine's own room. The submenu lists the rooms the server sends.
+    let mut share_to: Option<String> = None;
+    let mut share_to_items: Vec<(CheckMenuItem, Option<String>)> = Vec::new();
+    let mut listed_rooms: Vec<(String, String)> = Vec::new();
+    // "Start sharing automatically" clicked in the tray: honoured until the server's setting catches up.
+    let mut auto_start_pending: Option<(bool, Instant)> = None;
     let mut pattern: Option<PatternOverlay> = None;
     let mut pill: Option<LivePill> = None;
     let mut overlay_area: Option<RECT> = None;
     let mut qr_window: Option<QrWindow> = None;
     let mut applying: Option<JoinHandle<Result<bool>>> = None;
     let mut reported_healthy = false;
-    // Since when nobody watches this machine (for applying updates on always-on machines).
+    // Since when nobody watches this machine (for applying updates while sharing).
     let mut unwatched_since: Option<Instant> = None;
     let mut last_label = String::new();
     let mut last_color = [0u8; 3];
@@ -579,15 +627,21 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         let device = remote.lock().ok().and_then(|g| g.fresh().cloned());
         let remote_error = remote.lock().ok().and_then(|g| g.error.clone());
         if let Some(d) = &device {
-            if d.machine.mode != mode {
-                mode = d.machine.mode.clone();
-                cache_mode(&mode);
+            if auto_start_pending.is_some_and(|(v, t)| t.elapsed() > Duration::from_secs(20) || d.auto_start() == v) {
+                auto_start_pending = None;
             }
-        }
-        let always_on = mode == "auto";
-        if always_on != laid_out_for {
-            laid_out_for = always_on;
-            let _ = layout(always_on);
+            let on = auto_start_pending.map(|(v, _)| v).unwrap_or(d.auto_start());
+            if on != auto_start {
+                auto_start = on;
+                cache_auto_start(on);
+            }
+            // First heartbeat after start: auto-start if the cache did not know yet.
+            if !auto_decided {
+                auto_decided = true;
+                if auto_start && share.is_none() {
+                    share = Some(Share::Default);
+                }
+            }
         }
         let info = device.as_ref().map(card_info);
 
@@ -623,8 +677,21 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = system::set_autostart(&exe, autostart_item.is_checked());
                 }
-            } else if id == *pause_item.id() {
-                paused.store(pause_item.is_checked(), Ordering::Relaxed);
+            } else if id == *start_item.id() {
+                share = Some(Share::Default);
+            } else if id == *auto_start_item.id() {
+                let want = !auto_start;
+                auto_start = want;
+                cache_auto_start(want);
+                auto_start_pending = Some((want, Instant::now()));
+                if let Some(c) = cfg.clone() {
+                    server_action(c, "settings", serde_json::json!({ "autoStart": want }));
+                }
+            } else if let Some((_, code)) = share_to_items.iter().find(|(item, _)| *item.id() == id) {
+                share_to = code.clone();
+                if let Ok(mut g) = share_to_shared.lock() {
+                    *g = share_to.clone();
+                }
             } else if id == *stop_item.id() {
                 share = None;
             } else if id == *qr_item.id() {
@@ -672,14 +739,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             } else if let Some((_, t)) =
                 share_items.iter().chain(window_items.iter()).find(|(item, _)| *item.id() == id)
             {
-                // A presenter starting to share (not switching what it shares) starts a new session: the server
-                // gives the channel a new pairing code and disconnects the previous audience.
-                if share.is_none() && !always_on {
-                    if let Some(c) = cfg.clone() {
-                        server_action(c, "session", serde_json::json!({}));
-                    }
-                }
-                share = Some(t.clone());
+                share = Some(Share::Pick(t.clone()));
             }
         }
 
@@ -691,47 +751,48 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 screen_list = now;
                 rebuild_targets(cfg.as_ref(), &mut share_items, &mut window_items);
             }
-            // Presenters always follow a running slideshow to its screen and come back after.
-            slideshow = if always_on { None } else { displays::slideshow_screen() };
+            // A running slideshow takes the share to its screen and back after (unless a screen is pinned).
+            slideshow = displays::slideshow_screen();
         }
 
         // --- what should stream ---
         // Screens are resolved by stable id: a chosen screen that is not connected falls back to the primary until
-        // it is back; a presenter's screen follows a slideshow to another screen while it runs.
+        // it is back. Without a screen pinned in the admin the share follows a slideshow to another screen while it
+        // runs; a pinned screen wins.
         let mut resolved: Option<screens::Resolved> = None;
-        let wanted: Option<Target> = match (&cfg, always_on) {
-            (None, _) => None,
+        let pinned = device.as_ref().and_then(|d| d.screen.as_deref()).filter(|s| !s.is_empty());
+        let wanted: Option<Target> = match (&cfg, &share) {
+            (None, _) | (_, None) => None,
             (Some(_), _) if applying.is_some() => None,
-            (Some(c), true) => {
-                if paused.load(Ordering::Relaxed) {
-                    None
+            (Some(c), Some(Share::Default)) => {
+                let choice = screens::choice(pinned, None, c.display);
+                let region = c.region.is_some() && pinned.is_none();
+                resolved = if pinned.is_some() || region {
+                    screens::resolve(&choice, &screen_list)
                 } else {
-                    let admin = device.as_ref().and_then(|d| d.screen.as_deref()).filter(|s| !s.is_empty());
-                    resolved = screens::resolve(&screens::choice(admin, None, c.display), &screen_list);
-                    resolved.as_ref().map(|r| Target::Display {
-                        id: r.screen.id.clone(),
-                        name: r.screen.name.clone(),
-                        // The region is in the configured display's pixels: only there.
-                        use_region: c.region.is_some() && admin.is_none() && !r.fallback,
-                    })
-                }
+                    screens::resolve_following(&choice, &screen_list, slideshow.as_deref())
+                };
+                resolved.as_ref().map(|r| Target::Display {
+                    id: r.screen.id.clone(),
+                    name: r.screen.name.clone(),
+                    // The region is in the configured display's pixels: only there.
+                    use_region: region && !r.fallback && !r.following,
+                })
             }
-            (Some(_), false) => match &share {
-                Some(Target::Display { id, use_region, .. }) => {
-                    let choice = Choice::Id(id.clone());
-                    resolved = if *use_region {
-                        screens::resolve(&choice, &screen_list)
-                    } else {
-                        screens::resolve_following(&choice, &screen_list, slideshow.as_deref())
-                    };
-                    resolved.as_ref().map(|r| Target::Display {
-                        id: r.screen.id.clone(),
-                        name: r.screen.name.clone(),
-                        use_region: *use_region && !r.fallback && !r.following,
-                    })
-                }
-                other => other.clone(),
-            },
+            (Some(_), Some(Share::Pick(Target::Display { id, use_region, .. }))) => {
+                let choice = Choice::Id(id.clone());
+                resolved = if *use_region || pinned.is_some() {
+                    screens::resolve(&choice, &screen_list)
+                } else {
+                    screens::resolve_following(&choice, &screen_list, slideshow.as_deref())
+                };
+                resolved.as_ref().map(|r| Target::Display {
+                    id: r.screen.id.clone(),
+                    name: r.screen.name.clone(),
+                    use_region: *use_region && !r.fallback && !r.following,
+                })
+            }
+            (Some(_), Some(Share::Pick(other))) => Some(other.clone()),
         };
         if ticks % 10 == 0 {
             if let Ok(mut g) = screen_report.lock() {
@@ -743,15 +804,51 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 });
             }
         }
-        if stream.as_ref().map(|s| &s.target) != wanted.as_ref() {
+        // "Share to": rebuild the list when the rooms change; the own room first.
+        if let Some(d) = &device {
+            let own = d.room.as_ref().map(|r| r.code.clone());
+            let rooms: Vec<(String, String)> = d.rooms.iter().map(|r| (r.code.clone(), r.name.clone())).collect();
+            if rooms != listed_rooms {
+                for (item, _) in share_to_items.drain(..) {
+                    let _ = share_to_sub.remove(&item);
+                }
+                for (code, name) in &rooms {
+                    let mine = own.as_deref() == Some(code.as_str());
+                    let label = if mine { format!("{name} (this PC's room)") } else { name.clone() };
+                    let item = CheckMenuItem::new(label.replace('&', "&&"), true, false, None);
+                    let key = if mine { None } else { Some(code.clone()) };
+                    if mine {
+                        let _ = share_to_sub.prepend(&item);
+                        share_to_items.insert(0, (item, key));
+                    } else {
+                        let _ = share_to_sub.append(&item);
+                        share_to_items.push((item, key));
+                    }
+                }
+                listed_rooms = rooms;
+                // A room that is gone: back to the own room.
+                if share_to.as_ref().is_some_and(|c| !listed_rooms.iter().any(|(x, _)| x == c)) {
+                    share_to = None;
+                    if let Ok(mut g) = share_to_shared.lock() {
+                        *g = None;
+                    }
+                }
+            }
+            share_to_sub.set_enabled(!share_to_items.is_empty());
+        }
+        for (item, code) in &share_to_items {
+            item.set_checked(*code == share_to);
+        }
+
+        if stream.as_ref().map(|s| (&s.target, &s.room)) != wanted.as_ref().map(|t| (t, &share_to)) {
             let had = stream.is_some();
             stop_stream(stream.take());
             pill = None;
             pattern = None;
             overlay_area = None;
             if let (Some(c), Some(t)) = (&cfg, wanted.clone()) {
-                stream = Some(start_stream(c, t, &shared));
-            } else if had && was_live && !always_on && share.is_none() {
+                stream = Some(start_stream(&Config { share_room: share_to.clone(), ..c.clone() }, t, &shared));
+            } else if had && was_live && share.is_none() {
                 notify::toast("Sharing stopped", "Nobody sees this screen any more.");
             }
             if stream.is_none() {
@@ -777,7 +874,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                             },
                             None => String::new(),
                         };
-                        notify::toast(if always_on { "Sharing this screen" } else { "You're live" }, &body);
+                        notify::toast("You're live", &body);
                     }
                     if lost_notified {
                         notify::toast("Back live", "The connection to the relay is back.");
@@ -808,9 +905,12 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         }
 
         // --- menu state ---
-        share_sub.set_enabled(!always_on && cfg.is_some());
-        window_sub.set_enabled(!always_on && cfg.is_some());
-        stop_item.set_enabled(!always_on && share.is_some());
+        start_item.set_enabled(cfg.is_some() && share.is_none());
+        share_sub.set_enabled(cfg.is_some());
+        window_sub.set_enabled(cfg.is_some());
+        stop_item.set_enabled(share.is_some());
+        auto_start_item.set_enabled(device.is_some());
+        auto_start_item.set_checked(auto_start);
         copy_item.set_enabled(device.is_some());
         qr_item.set_enabled(info.is_some());
         disconnect_item.set_enabled(device.is_some());
@@ -837,17 +937,15 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 overlay_area = area;
             }
             if let Some(area) = area {
-                if !always_on {
-                    let text = match (&device, &status) {
-                        (Some(d), Status::Streaming) => format!("● LIVE · {} watching", d.viewers),
-                        _ => "● Connecting…".to_string(),
-                    };
-                    if pill.is_none() {
-                        pill = LivePill::show(area);
-                    }
-                    if let Some(p) = pill.as_mut() {
-                        p.set_text(&text);
-                    }
+                let text = match (&device, &status) {
+                    (Some(d), Status::Streaming) => format!("● LIVE · {} watching", d.viewers),
+                    _ => "● Connecting…".to_string(),
+                };
+                if pill.is_none() {
+                    pill = LivePill::show(area);
+                }
+                if let Some(p) = pill.as_mut() {
+                    p.set_text(&text);
                 }
                 if pattern_item.is_checked() && pattern.is_none() {
                     pattern = PatternOverlay::show(area);
@@ -864,9 +962,13 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         // --- status line, PIN line, tooltip and icon ---
         let (label, color) = match (&cfg, &stream, &status) {
             (None, _, _) => ("Not set up yet".to_string(), [239, 68, 68]),
-            (_, None, _) if always_on => ("Paused".to_string(), grey),
             (_, None, _) => ("Not sharing".to_string(), grey),
-            (_, Some(_), Status::Streaming) => (format!("LIVE · {viewers} watching"), [239, 68, 68]),
+            (_, Some(_), Status::Streaming) => {
+                match device.as_ref().and_then(|d| d.share_room.as_ref().or(d.room.as_ref())) {
+                    Some(r) => (format!("LIVE in {} · {viewers} watching", r.name), [239, 68, 68]),
+                    None => (format!("LIVE · {viewers} watching"), [239, 68, 68]),
+                }
+            }
             (_, Some(_), Status::Locked) => ("Screen locked".to_string(), [245, 158, 11]),
             (_, Some(_), Status::Retrying(_)) => ("Reconnecting to the relay…".to_string(), [245, 158, 11]),
             (_, Some(_), _) => ("Connecting…".to_string(), [245, 158, 11]),
@@ -880,7 +982,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             (None, _, _) => "Click the icon to set up this PC".to_string(),
             (_, Some(i), _) => match (&i.pin, &device.as_ref().and_then(|d| d.publish_into.as_ref())) {
                 (Some(p), None) => format!("PIN {p} · {}", i.short),
-                (Some(p), Some(t)) => format!("PIN {p} · {} (takes over {})", i.short, t.name),
+                (Some(p), Some(t)) => format!("PIN {p} · {} ({})", i.short, t.name),
                 (None, _) => i.short.clone(),
             },
             (_, None, Some(e)) => format!("Server: {}", e.chars().take(60).collect::<String>()),
@@ -911,9 +1013,9 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             tracing::info!("updated from {} to {VERSION}", updated_from.as_deref().unwrap_or("?"));
         }
 
-        // Apply a staged update only while nothing is on screen from this machine (not sharing, or not shown).
-        // Always-on machines are always live: they also apply after N minutes without viewers or inside the nightly
-        // window (the server sends both; the admin can override them per machine).
+        // Apply a staged update while nothing is on screen from this machine (not sharing, or not shown), or while
+        // sharing after N minutes without viewers or inside the nightly window (the server sends both; the admin can
+        // override them per machine). Sharing resumes after the restart.
         if let Some(d) = &device {
             if d.viewers > 0 {
                 unwatched_since = None;
@@ -922,7 +1024,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             }
         }
         let idle = stream.is_none() || device.as_ref().is_some_and(|d| !d.is_live);
-        let window_ok = always_on
+        let window_ok = stream.is_some()
             && device.as_ref().and_then(|d| d.update.as_ref()).is_some_and(|p| {
                 updater::may_apply_while_live(p, unwatched_since.map(|t| t.elapsed()), system::local_minute_of_day())
             });
@@ -935,6 +1037,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                     if idle { "not live" } else { "unwatched or update window" }
                 );
                 status_item.set_text(format!("Updating to {}…", s.version));
+                save_resume(&share);
                 stop_stream(stream.take());
                 pill = None;
                 pattern = None;

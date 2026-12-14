@@ -1,5 +1,5 @@
 //! Topmost, click-through, non-activating windows on the captured display:
-//!  - the LIVE pill for presenters, excluded from every screen capture (WDA_EXCLUDEFROMCAPTURE);
+//!  - the LIVE pill, excluded from every screen capture (WDA_EXCLUDEFROMCAPTURE);
 //!  - the measurement pattern (tray -> Measurement pattern), which IS captured: a barcode of the server-synced
 //!    clock that the viewer's diagnostics decode for a glass-to-glass latency estimate.
 
@@ -209,7 +209,7 @@ impl Drop for PatternOverlay {
     }
 }
 
-/// "LIVE · N watching" pill in the top corner of the shared area, so presenters always know they are live.
+/// "LIVE · N watching" pill in the top corner of the shared area, so whoever is at the PC knows it is live.
 /// Excluded from capture.
 pub struct LivePill {
     hwnd: HWND,

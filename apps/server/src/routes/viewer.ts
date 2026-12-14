@@ -5,17 +5,18 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import {
   CODE_RE,
+  createRoom,
   disconnectViewers,
   freeCode,
-  freePairingCode,
-  machineByCode,
-  machineByPin,
   normalizePairingCode,
   qrInfo,
+  roomByCode,
+  roomById,
+  roomByPin,
   sessionValid,
 } from "../channels.ts";
 import { type Deps, PairGuard, RateLimiter, audit, clientIp } from "../context.ts";
-import type { MachineRow, ViewerSessionRow } from "../db.ts";
+import type { MachineRow, RoomRow, SenderStats, ViewerSessionRow } from "../db.ts";
 import type { ChannelLive } from "../live.ts";
 import { lkRoom, sourceIdentity, viewerIdentity } from "../livekit.ts";
 import { randomToken, safeEqual, sha256 } from "../tokens.ts";
@@ -97,11 +98,12 @@ export function viewerRoutes(deps: Deps) {
   const enrollLimiter = new RateLimiter(10, 60_000);
 
   /**
-   * Who may watch a channel. Access off: anyone who can reach the server (the venue network is the gate).
-   * Pairing: a session cookie from entering the channel's code (or scanning its QR), valid until disconnected.
+   * Who may watch a room. Access off: anyone who can reach the server (the venue network is the gate).
+   * Pairing: a session cookie from entering the room's code (or scanning its QR), valid until disconnected.
+   * (`machine` in the results is the room, for the viewer page's "name" field.)
    */
   async function access(c: Context, code: string) {
-    const m = await machineByCode(db, code);
+    const m = await roomByCode(db, code);
     if (!m) return { error: "not_found" as const };
     if (!cfg.pairing) return { machine: m, session: null };
     const claims = await signer.verifyViewer(getCookie(c, viewerCookie(code)));
@@ -111,13 +113,20 @@ export function viewerRoutes(deps: Deps) {
     return { machine: m, session: s };
   }
 
-  /** The machine says its screen is locked (fresh heartbeat): viewers see "screen locked", not "waiting". */
-  const locked = (m: MachineRow) =>
-    m.stats?.status === "Screen locked" && m.stats_at !== null && Date.now() - new Date(m.stats_at).getTime() < 20_000;
-  const state = (ch: ChannelLive | undefined, m: MachineRow) =>
+  /** A machine of the room says its screen is locked (fresh heartbeat): viewers see "screen locked", not "waiting". */
+  async function locked(r: RoomRow): Promise<boolean> {
+    const rows = (
+      await db.query<{ stats: SenderStats | null; stats_at: Date | null }>(
+        "select stats, stats_at from machines where revoked_at is null and coalesce(sharing_room_id, room_id) = $1",
+        [r.id],
+      )
+    ).rows;
+    return rows.some((m) => m.stats?.status === "Screen locked" && m.stats_at !== null && Date.now() - new Date(m.stats_at).getTime() < 20_000);
+  }
+  const state = async (ch: ChannelLive | undefined, r: RoomRow) =>
     ch
-      ? { room: ch.room, source: ch.source, identity: ch.source ? sourceIdentity(ch.source) : null, online: ch.online, locked: !ch.online && locked(m) }
-      : { room: lkRoom(m.code), source: null, identity: null, online: false, locked: locked(m) };
+      ? { room: ch.room, source: ch.source, identity: ch.source ? sourceIdentity(ch.source) : null, online: ch.online, locked: !ch.online && (await locked(r)) }
+      : { room: lkRoom(r.code), source: null, identity: null, online: false, locked: await locked(r) };
 
   // Links from older QR codes / printed signs.
   app.get("/j/:code", (c) => {
@@ -132,7 +141,7 @@ export function viewerRoutes(deps: Deps) {
     const code = c.req.param("code");
     const ip = clientIp(c, cfg.TRUST_PROXY);
     if (!pairGuard.mayTry(ip, null)) return c.json({ error: "busy" }, 429);
-    const m = await machineByCode(db, code);
+    const m = await roomByCode(db, code);
     if (!m) {
       pairGuard.wrong(ip, null);
       return c.json({ error: "not_found" }, 404);
@@ -149,10 +158,10 @@ export function viewerRoutes(deps: Deps) {
     return c.json({ ok: true });
   });
 
-  /** A viewer session for this channel: row + signed cookie (path /, named after the channel). */
-  async function startSession(c: Context, m: MachineRow, ip: string) {
+  /** A viewer session for this room: row + signed cookie (path /, named after the room). */
+  async function startSession(c: Context, m: RoomRow, ip: string) {
     const id = randomUUID();
-    await db.query("insert into viewer_sessions (id, machine_id, epoch, ip, user_agent) values ($1, $2, $3, $4, $5)", [
+    await db.query("insert into viewer_sessions (id, room_id, epoch, ip, user_agent) values ($1, $2, $3, $4, $5)", [
       id,
       m.id,
       m.epoch,
@@ -178,7 +187,7 @@ export function viewerRoutes(deps: Deps) {
     if (!pairGuard.mayTry(ip, null) || !rootGuard.mayTry(ip, ROOT)) return c.json({ error: "busy" }, 429);
     const body = (await c.req.json().catch(() => ({}))) as { code?: unknown };
     const typed = normalizePairingCode(typeof body.code === "string" ? body.code : "");
-    const m = typed ? await machineByPin(db, typed) : undefined;
+    const m = typed ? await roomByPin(db, typed) : undefined;
     if (!typed || !m?.pairing_code || !safeEqual(typed, m.pairing_code)) {
       pairGuard.wrong(ip, null);
       rootGuard.wrong(ip, ROOT);
@@ -206,7 +215,7 @@ export function viewerRoutes(deps: Deps) {
     const body = (await c.req.json().catch(() => ({}))) as { viewerId?: string };
     const viewerId = r.session?.id ?? (VIEWER_ID_RE.test(body.viewerId ?? "") ? body.viewerId! : randomUUID());
     if (r.session) await db.query("update viewer_sessions set last_seen_at = now() where id = $1", [r.session.id]);
-    const st = state(live.get(code), r.machine);
+    const st = await state(live.get(code), r.machine);
     const [token, iceCfg] = await Promise.all([
       relay.token({ identity: viewerIdentity(code, viewerId), room: st.room, subscribe: true, hidden: true, ttlSeconds: 24 * 3600 }),
       ice?.get() ?? null,
@@ -223,18 +232,19 @@ export function viewerRoutes(deps: Deps) {
     c.header("x-accel-buffering", "no");
     return streamSSE(c, async (stream) => {
       let closed = false;
-      const listener = (ch: ChannelLive) => void stream.writeSSE({ event: "state", data: JSON.stringify(state(ch, r.machine)) });
+      const listener = (ch: ChannelLive) =>
+        void state(ch, r.machine).then((st) => stream.writeSSE({ event: "state", data: JSON.stringify(st) }));
       live.on(`ch:${code}`, listener);
       stream.onAbort(() => {
         closed = true;
       });
-      await stream.writeSSE({ event: "state", data: JSON.stringify(state(live.get(code), r.machine)) });
+      await stream.writeSSE({ event: "state", data: JSON.stringify(await state(live.get(code), r.machine)) });
       try {
         while (!closed) {
           await stream.sleep(20_000);
           if (closed) break;
           if (r.session) {
-            const fresh = await machineByCode(db, code);
+            const fresh = await roomByCode(db, code);
             const s = (await db.query<ViewerSessionRow>("select * from viewer_sessions where id = $1", [r.session.id])).rows[0];
             if (!fresh || !sessionValid(fresh, s, r.session.epoch)) {
               await stream.writeSSE({ event: "ended", data: JSON.stringify({ reason: "session_ended" }) });
@@ -256,17 +266,23 @@ export function viewerRoutes(deps: Deps) {
     if (!parsed.success) return c.json({ error: "invalid" }, 400);
     const { viewerId, ...stats } = parsed.data;
     await db.query(
-      `insert into viewer_stats (id, machine_id, session_id, ip, user_agent, stats) values ($1, $2, $3, $4, $5, $6)
-       on conflict (id) do update set stats = excluded.stats, last_seen_at = now(), ip = excluded.ip, machine_id = excluded.machine_id`,
+      `insert into viewer_stats (id, room_id, session_id, ip, user_agent, stats) values ($1, $2, $3, $4, $5, $6)
+       on conflict (id) do update set stats = excluded.stats, last_seen_at = now(), ip = excluded.ip, room_id = excluded.room_id`,
       [r.session?.id ?? viewerId, r.machine.id, r.session?.id ?? null, clientIp(c, cfg.TRUST_PROXY), (c.req.header("user-agent") ?? "").slice(0, 300), JSON.stringify(stats)],
     );
     return c.body(null, 204);
   });
 
-  // WHIP (sender -> LiveKit): into its own channel's room, or into the room of the machine it takes over.
+  // WHIP (sender -> LiveKit): into the room the tray shares to (?room=<code>, tray 0.1.9+), else its own room.
   app.post("/api/ingest/whip", async (c) => {
-    const m = await machineFromRequest(deps, c);
+    let m = await machineFromRequest(deps, c);
     if (!m) return c.json({ error: "unauthorized" }, 401);
+    const want = c.req.query("room");
+    const target = want ? await roomByCode(db, want) : undefined;
+    if (want && !target) return c.json({ error: "room_not_found" }, 404);
+    m = (
+      await db.query<MachineRow>("update machines set sharing_room_id = $2 where id = $1 returning *", [m.id, target?.id ?? null])
+    ).rows[0]!;
     const sdp = await c.req.text();
     if (!sdp || sdp.length > 64_000) return c.json({ error: "bad_sdp" }, 400);
     const res = await relay.forward("POST", "/whip/v1", {
@@ -294,16 +310,17 @@ export function viewerRoutes(deps: Deps) {
     return res;
   });
 
-  // Entrance display / printed-sign page: full-screen QR, authorised by the channel's display key.
+  // Entrance display / printed-sign page: full-screen QR, authorised by the room's display key.
   app.get("/api/display/:code/qr", async (c) => {
     c.header("cache-control", "no-store");
-    const m = await machineByCode(db, c.req.param("code"));
+    const m = await roomByCode(db, c.req.param("code"));
     const key = c.req.query("k") ?? "";
     if (!m || !m.display_key_hash || sha256(key) !== m.display_key_hash) return c.json({ error: "unauthorized" }, 401);
     return c.json({ channel: { name: m.name, code: m.code }, ...qrInfo(cfg, m) });
   });
 
-  // Self-registration of a tray app with the shared ENROLL_KEY: creates a presenter machine, returns its token.
+  // Self-registration of a tray app with the shared ENROLL_KEY: creates a machine (no auto-start) and its own room,
+  // named after the PC (1 PC = 1 room with no setup); returns the token and the room's code.
   app.post("/api/enroll", async (c) => {
     if (!cfg.ENROLL_KEY) return c.json({ error: "enrollment_disabled" }, 404);
     if (!enrollLimiter.allow(clientIp(c, cfg.TRUST_PROXY))) return c.json({ error: "busy" }, 429);
@@ -314,33 +331,52 @@ export function viewerRoutes(deps: Deps) {
     const token = randomToken("rcd_");
     const id = randomUUID();
     const code = await freeCode(db);
+    const room = await createRoom(db, body.data.name);
     await db.query(
-      `insert into machines (id, code, name, token_hash, token_prefix, pairing_code, pairing_rotated_at, last_ip)
-       values ($1, $2, $3, $4, $5, $6, now(), $7)`,
-      [id, code, body.data.name, sha256(token), token.slice(0, 10), await freePairingCode(db), clientIp(c, cfg.TRUST_PROXY)],
+      `insert into machines (id, code, name, room_id, token_hash, token_prefix, last_ip)
+       values ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, code, body.data.name, room.id, sha256(token), token.slice(0, 10), clientIp(c, cfg.TRUST_PROXY)],
     );
-    await audit(db, `enroll:${body.data.name}`, "machine.enroll", id, { code });
-    return c.json({ token, code }, 201);
+    await audit(db, `enroll:${body.data.name}`, "machine.enroll", id, { code, room: room.code });
+    await live.refresh();
+    return c.json({ token, code: room.code }, 201);
   });
 
-  // Sender heartbeat (every 5 s): reports health, gets its mode, channel link/QR, live state, viewers, update policy.
+  // Sender heartbeat (every 5 s): reports health (and, tray 0.1.9+, the room it shares to), gets auto-start, the
+  // rooms, the link/QR of that room, live state, viewers, update policy.
   app.on(["GET", "POST"], "/api/device/config", async (c) => {
-    const m = await machineFromRequest(deps, c);
+    let m = await machineFromRequest(deps, c);
     if (!m) return c.json({ error: "unauthorized" }, 401);
     if (c.req.method === "POST") {
-      const hb = heartbeatSchema.safeParse(await c.req.json().catch(() => ({})));
+      const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+      const hb = heartbeatSchema.safeParse(raw);
       if (hb.success) await db.query("update machines set stats = $2, stats_at = now() where id = $1", [m.id, JSON.stringify(hb.data)]);
+      if (typeof raw.shareRoom === "string" || raw.shareRoom === null) {
+        const r = typeof raw.shareRoom === "string" ? await roomByCode(db, raw.shareRoom) : undefined;
+        m = (
+          await db.query<MachineRow>("update machines set sharing_room_id = $2 where id = $1 returning *", [m.id, r?.id ?? null])
+        ).rows[0]!;
+      }
     }
-    const target = await takeoverTarget(m);
+    const home = m.room_id ? await roomById(db, m.room_id) : undefined;
+    const shareTo = m.sharing_room_id ? await roomById(db, m.sharing_room_id) : undefined;
+    const qrRoom = shareTo ?? home;
+    const rooms = (await db.query<{ code: string; name: string }>("select code, name from rooms order by name")).rows;
     return c.json({
-      machine: { name: m.name, code: m.code, mode: m.mode },
-      // Takeover: this machine appears in that channel while it is live.
-      publishInto: target ? { code: target.code, name: target.name } : null,
+      // mode: for tray apps up to 0.1.8 (always-on = auto-start); newer ones read autoStart.
+      machine: { name: m.name, code: m.code, mode: m.auto_start ? "auto" : "presenter" },
+      autoStart: m.auto_start,
+      // The machine's own room, the room it shares to now (null = its own) and every room (tray "Share to").
+      room: home ? { code: home.code, name: home.name } : null,
+      shareRoom: shareTo && shareTo.id !== home?.id ? { code: shareTo.code, name: shareTo.name } : null,
+      rooms,
+      // Tray apps up to 0.1.8 show this as "also takes over"; rooms replace takeover.
+      publishInto: null,
       overlay: m.overlay_enabled,
       isLive: live.isShown(m.code),
       viewers: live.watching(m.code),
-      // The QR (and pairing code) of the channel people watch this machine in.
-      qr: qrInfo(cfg, target ?? m),
+      // The QR (and pairing code) of the room people watch this machine in.
+      qr: qrRoom ? qrInfo(cfg, qrRoom) : null,
       now: Date.now(),
       // Screen picked in the admin (stable id from the sender's screen list); null = the sender's config.
       screen: m.screen_id,
@@ -353,43 +389,52 @@ export function viewerRoutes(deps: Deps) {
     });
   });
 
-  /** The channel a machine takes over (publishes into), if any. */
-  async function takeoverTarget(m: MachineRow): Promise<MachineRow | undefined> {
-    if (!m.publish_into) return undefined;
-    return (await db.query<MachineRow>("select * from machines where id = $1 and revoked_at is null", [m.publish_into])).rows[0];
+  /** The room a machine's tray actions act on: the room it shares to, else its own. */
+  async function deviceRoom(m: MachineRow): Promise<RoomRow | undefined> {
+    const id = m.sharing_room_id ?? m.room_id;
+    return id ? roomById(db, id) : undefined;
   }
 
-  // Tray app: a presenter starts a new share session -> new pairing code, the previous audience is disconnected.
-  // Not when it takes over another channel (that channel's audience stays).
+  // Tray apps up to 0.1.8 call this when a presenter starts sharing. The PIN no longer changes on Start (printed and
+  // wall QRs stay valid); it rotates daily and on "New link".
   app.post("/api/device/session", async (c) => {
     const m = await machineFromRequest(deps, c);
     if (!m) return c.json({ error: "unauthorized" }, 401);
-    if (m.mode !== "presenter" || m.publish_into || !cfg.pairing) return c.json({ changed: false });
-    const r = await disconnectViewers(deps, m.id, true);
-    await audit(db, `device:${m.name}`, "channel.new_session", m.id, { removed: r?.removed ?? 0 });
-    return c.json({ changed: true, qr: r ? qrInfo(cfg, r.machine) : null });
+    return c.json({ changed: false });
   });
 
-  // Tray app: "Disconnect all viewers" / "Disconnect all & new code" for the channel its QR shows.
+  // Tray app settings the admin also shows: "Start sharing automatically when Windows starts".
+  app.post("/api/device/settings", async (c) => {
+    const m = await machineFromRequest(deps, c);
+    if (!m) return c.json({ error: "unauthorized" }, 401);
+    const body = z.object({ autoStart: z.boolean() }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "invalid" }, 400);
+    await db.query("update machines set auto_start = $2 where id = $1", [m.id, body.data.autoStart]);
+    await audit(db, `device:${m.name}`, "machine.update", m.id, body.data);
+    return c.json({ ok: true });
+  });
+
+  // Tray app: "Disconnect everyone" / "New link (disconnects everyone)" for the room its QR shows.
   app.post("/api/device/disconnect", async (c) => {
     const m = await machineFromRequest(deps, c);
     if (!m) return c.json({ error: "unauthorized" }, 401);
     const body = (await c.req.json().catch(() => ({}))) as { newCode?: unknown };
-    const channel = (await takeoverTarget(m)) ?? m;
-    const r = await disconnectViewers(deps, channel.id, body.newCode === true && cfg.pairing);
+    const room = await deviceRoom(m);
+    if (!room) return c.json({ error: "not_found" }, 404);
+    const r = await disconnectViewers(deps, room.id, body.newCode === true && cfg.pairing);
     if (!r) return c.json({ error: "not_found" }, 404);
-    await audit(db, `device:${m.name}`, "channel.disconnect_viewers", channel.id, { removed: r.removed, newCode: body.newCode === true });
-    return c.json({ removed: r.removed, qr: qrInfo(cfg, r.machine) });
+    await audit(db, `device:${m.name}`, "channel.disconnect_viewers", m.id, { room: room.code, removed: r.removed, newCode: body.newCode === true });
+    return c.json({ removed: r.removed, qr: qrInfo(cfg, r.room) });
   });
 
   return app;
 }
 
+/** Publish token for the LiveKit room of the room the machine shares to (else its own room). */
 async function publisherToken(deps: Deps, m: MachineRow) {
-  const home = m.publish_into
-    ? ((await deps.db.query<{ code: string }>("select code from machines where id = $1 and revoked_at is null", [m.publish_into])).rows[0]?.code ?? m.code)
-    : m.code;
-  return deps.relay.token({ identity: sourceIdentity(m.code), name: m.name, room: lkRoom(home), publish: true, ttlSeconds: 24 * 3600 });
+  const id = m.sharing_room_id ?? m.room_id;
+  const room = id ? (await deps.db.query<{ code: string }>("select code from rooms where id = $1", [id])).rows[0] : undefined;
+  return deps.relay.token({ identity: sourceIdentity(m.code), name: m.name, room: lkRoom(room?.code ?? m.code), publish: true, ttlSeconds: 24 * 3600 });
 }
 
 async function machineFromRequest(deps: Deps, c: Context): Promise<MachineRow | undefined> {

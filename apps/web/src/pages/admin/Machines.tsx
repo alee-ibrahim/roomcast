@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApiError, api, type Machine, type Mode, type Overview } from "@/lib/api";
+import { Switch } from "@/components/ui/switch";
+import { ApiError, api, type Machine, type Overview, type Room } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 
 export const isOnline = (m: Machine) =>
@@ -23,7 +24,6 @@ export const isOnline = (m: Machine) =>
 export function machineState(m: Machine): { tone: "live" | "warn" | "off" | "bad"; label: string } {
   if (m.revokedAt) return { tone: "off", label: "Revoked" };
   if (!isOnline(m)) return { tone: "off", label: "Offline" };
-  if (m.channel.takeover && m.channel.source && m.channel.source !== m.code) return { tone: "warn", label: "Taken over" };
   if (m.live) return { tone: "live", label: "Live" };
   if (m.stats?.status?.startsWith("Retrying")) return { tone: "bad", label: "Problem" };
   return { tone: "warn", label: "Idle" };
@@ -40,11 +40,11 @@ export function load(m: Machine) {
   return parts.length ? parts.join(" · ") : null;
 }
 
-/** "64 watching (on /s/hall-pc)" for a machine shown in a taken-over channel, else its own channel's count. */
+/** "12 watching", or where it is shown when it shares into another room. */
 export function watchingText(m: Machine) {
-  if (m.channel.takeover && m.channel.source && m.channel.source !== m.code) return `${m.channel.viewers} watching ${m.channel.source} here`;
-  if (m.live && m.publishIntoCode) return `${m.watching} watching (on /s/${m.publishIntoCode})`;
-  return `${m.channel.viewers} watching`;
+  if (m.live && m.sharingRoomName) return `${m.watching} watching in ${m.sharingRoomName}`;
+  if (m.live) return `${m.watching} watching`;
+  return `not on screen`;
 }
 
 export function copy(text: string, what: string) {
@@ -57,18 +57,22 @@ export function copy(text: string, what: string) {
 function NewMachineDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
-  const [mode, setMode] = useState<Mode>("presenter");
+  const [autoStart, setAutoStart] = useState(false);
   const [code, setCode] = useState("");
+  // "" = a new room named after the machine
+  const [roomId, setRoomId] = useState("");
+  const rooms = useQuery({ queryKey: ["rooms"], queryFn: () => api<Room[]>("/api/admin/rooms"), enabled: open });
   const [created, setCreated] = useState<{ token: string; serverUrl: string; code: string } | null>(null);
   const m = useMutation({
     mutationFn: () =>
       api<{ token: string; serverUrl: string; code: string }>("/api/admin/machines", {
         method: "POST",
-        json: { name, mode, ...(code ? { code } : {}) },
+        json: { name, autoStart, ...(roomId ? { roomId } : code ? { code } : {}) },
       }),
     onSuccess: (d) => {
       setCreated(d);
       void qc.invalidateQueries({ queryKey: ["machines"] });
+      void qc.invalidateQueries({ queryKey: ["rooms"] });
     },
     onError: (e) => toast.error(e instanceof ApiError && e.code === "code_taken" ? "That link is already used" : "Could not add the machine"),
   });
@@ -78,6 +82,7 @@ function NewMachineDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       setCreated(null);
       setName("");
       setCode("");
+      setRoomId("");
     }
   };
   const config = created ? `server_url = "${created.serverUrl}"\ndevice_token = "${created.token}"` : "";
@@ -93,7 +98,7 @@ function NewMachineDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             <DialogHeader>
               <DialogTitle>Machine added</DialogTitle>
               <DialogDescription>
-                Paste this into the tray app's config (tray → Open config). The token is shown only once. Its link is /s/{created.code}.
+                Paste this into the tray app's config (tray → Open config). The token is shown only once. Its room's link is /s/{created.code}.
               </DialogDescription>
             </DialogHeader>
             <pre className="rounded-lg bg-muted p-3 font-mono text-xs leading-5 break-all whitespace-pre-wrap">{config}</pre>
@@ -108,21 +113,30 @@ function NewMachineDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           <form onSubmit={submit} className="flex flex-col gap-4">
             <DialogHeader>
               <DialogTitle>Add machine</DialogTitle>
-              <DialogDescription>A machine runs the roomcast tray app and gets its own permanent link and QR code.</DialogDescription>
+              <DialogDescription>A machine runs the roomcast tray app and shares into its room (link, QR, PIN).</DialogDescription>
             </DialogHeader>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="m-name">Name</Label>
               <Input id="m-name" required maxLength={80} placeholder="Main Hall media PC" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
+            <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0">
+              <Switch checked={autoStart} onCheckedChange={setAutoStart} />
+              Start sharing automatically when Windows starts (wall / lounge PCs)
+            </label>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="m-mode">Mode</Label>
-              <NativeSelect id="m-mode" className="w-full" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
-                <NativeSelectOption value="presenter">Presenter: Share / Stop in the tray</NativeSelectOption>
-                <NativeSelectOption value="auto">Always on: shares its screen all the time</NativeSelectOption>
+              <Label htmlFor="m-room">Room</Label>
+              <NativeSelect id="m-room" className="w-full" value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+                <NativeSelectOption value="">New room named after the machine</NativeSelectOption>
+                {(rooms.data ?? []).map((r) => (
+                  <NativeSelectOption key={r.id} value={r.id}>
+                    {r.name} (/s/{r.code})
+                  </NativeSelectOption>
+                ))}
               </NativeSelect>
             </div>
+            {!roomId && (
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="m-code">Link (optional)</Label>
+              <Label htmlFor="m-code">Room link (optional)</Label>
               <Input
                 id="m-code"
                 placeholder="random, e.g. k7m2"
@@ -132,6 +146,7 @@ function NewMachineDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               />
               <p className="text-xs text-muted-foreground">Viewers open /s/{code || "k7m2"}. Leave empty for a short random code.</p>
             </div>
+            )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => close(false)}>
                 Cancel
@@ -158,7 +173,7 @@ export function MachineCard({ m }: { m: Machine }) {
             {m.name}
           </Link>
         </CardTitle>
-        <CardDescription className="truncate font-mono text-xs">/s/{m.code}</CardDescription>
+        <CardDescription className="truncate text-xs">{m.roomName ? `Room: ${m.roomName}` : "No room"}</CardDescription>
         <CardAction>
           <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
         </CardAction>
@@ -168,14 +183,15 @@ export function MachineCard({ m }: { m: Machine }) {
           <UsersIcon className="size-3.5" />
           {watchingText(m)}
         </p>
-        {m.publishIntoCode && (
+        {m.sharingRoomName && (
           <p className="flex items-center gap-1.5">
-            <ArrowRightLeftIcon className="size-3.5" /> Takes over /s/{m.publishIntoCode} while live
+            <ArrowRightLeftIcon className="size-3.5" /> Sharing to {m.sharingRoomName}
           </p>
         )}
         <p className="flex items-center gap-1.5">
           <Dot on={isOnline(m)} />
-          {m.mode === "auto" ? "Always on" : "Presenter"} · {isOnline(m) ? (l ?? "online") : `seen ${timeAgo(m.lastSeenAt)}`}
+          {m.autoStart ? "Auto-start · " : ""}
+          {isOnline(m) ? (l ?? "online") : `seen ${timeAgo(m.lastSeenAt)}`}
           {m.version ? ` · v${m.version}` : ""}
         </p>
       </CardContent>
@@ -224,7 +240,7 @@ export function MachinesPage() {
     <AdminShell>
       <PageHeader
         title="Machines"
-        description="Each machine runs the tray app and has a permanent link and QR code."
+        description="Each machine runs the tray app and shares into its room."
         actions={
           <Button onClick={() => setAdding(true)}>
             <PlusIcon /> Add machine

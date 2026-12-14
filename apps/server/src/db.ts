@@ -48,8 +48,6 @@ export async function migrate(db: Db): Promise<void> {
   }
 }
 
-export type Mode = "presenter" | "auto";
-
 export interface SenderStats {
   status?: string;
   sharing?: string | null;
@@ -86,19 +84,19 @@ export interface MachineRow {
   id: string;
   code: string;
   name: string;
-  mode: Mode;
-  publish_into: string | null;
+  /** Start sharing by itself when Windows starts (kiosk / wall PCs) */
+  auto_start: boolean;
+  /** room the machine belongs to (shares into by default); null only for revoked machines */
+  room_id: string | null;
+  /** room it shares into right now (tray "Share to"); null = its own room */
+  sharing_room_id: string | null;
   token_hash: string;
   token_prefix: string;
   created_at: Date;
   last_seen_at: Date | null;
   last_ip: string | null;
   revoked_at: Date | null;
-  epoch: number;
-  display_key_hash: string | null;
   overlay_enabled: boolean;
-  pairing_code: string | null;
-  pairing_rotated_at: Date | null;
   version: string | null;
   update_channel: "stable" | "beta";
   update_hold: boolean;
@@ -110,9 +108,22 @@ export interface MachineRow {
   stats_at: Date | null;
 }
 
+/** A room owns the link (/s/<code>), QR, PIN and viewer sessions; machines share into it. */
+export interface RoomRow {
+  id: string;
+  code: string;
+  name: string;
+  pairing_code: string | null;
+  pairing_rotated_at: Date | null;
+  /** bumped by "Disconnect everyone": older viewer sessions end */
+  epoch: number;
+  display_key_hash: string | null;
+  created_at: Date;
+}
+
 export interface ViewerSessionRow {
   id: string;
-  machine_id: string;
+  room_id: string;
   epoch: number;
   created_at: Date;
   revoked_at: Date | null;
@@ -144,7 +155,7 @@ export interface ViewerStats {
 
 export interface ViewerStatsRow {
   id: string;
-  machine_id: string;
+  room_id: string;
   session_id: string | null;
   ip: string | null;
   user_agent: string | null;

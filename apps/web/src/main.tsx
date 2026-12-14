@@ -7,6 +7,8 @@ import "./index.css";
 import { LoginPage } from "./pages/admin/Login";
 import { MachineDetailPage } from "./pages/admin/MachineDetail";
 import { MachinesPage } from "./pages/admin/Machines";
+import { RoomDetailPage } from "./pages/admin/RoomDetail";
+import { RoomsPage } from "./pages/admin/Rooms";
 import { OverviewPage } from "./pages/admin/Overview";
 import { ViewersPage } from "./pages/admin/Viewers";
 import { DisplayPage } from "./pages/Display";
@@ -28,6 +30,8 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/display/:code" element={<DisplayPage />} />
           <Route path="/admin/login" element={<LoginPage />} />
           <Route path="/admin" element={<OverviewPage />} />
+          <Route path="/admin/rooms" element={<RoomsPage />} />
+          <Route path="/admin/rooms/:id" element={<RoomDetailPage />} />
           <Route path="/admin/machines" element={<MachinesPage />} />
           <Route path="/admin/machines/:id" element={<MachineDetailPage />} />
           <Route path="/admin/viewers" element={<ViewersPage />} />

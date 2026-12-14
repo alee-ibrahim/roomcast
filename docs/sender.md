@@ -9,57 +9,58 @@ to the media address.
 1. Run `roomcast-sender.exe` once. It copies itself to `%LOCALAPPDATA%\roomcast\app`, starts with Windows and
    opens the **Set up roomcast** window.
 2. Paste the **enrol link** from the admin (Machines → *Set up a new PC*; it holds the server address and the
-   server's `ENROLL_KEY`) and press **Connect**: the app registers itself as a presenter machine with a short random
-   link. Or paste the server address plus a machine token (Machines → **Add machine**, shown once). The name is
-   optional (default: the computer name).
-3. The tray menu shows the machine's PIN and link (e.g. `PIN 7KPH · cast.example.org/s/k7m2`).
+   server's `ENROLL_KEY`) and press **Connect**: the app registers itself and gets its own room, named after the PC,
+   with a short random link. Or paste the server address plus a machine token (Machines → **Add machine**, shown
+   once). The name is optional (default: the computer name).
+3. The tray menu shows the room's PIN and link (e.g. `PIN 7KPH · cast.example.org/s/k7m2`).
 
 The settings are stored in `%APPDATA%\roomcast\sender.toml` (More ▸ *Open config file* for the advanced options;
 More ▸ *Set up again* to connect to another server). `roomcast-sender.exe --displays` lists displays with their
 numbers and positions.
 
+## Rooms
+
+A room owns the link (`/s/<code>`), the QR code, the PIN and the viewers; machines are assigned to a room in the admin
+(Rooms, or the machine page → Room). Several machines can be in one room, e.g. the PC behind an LED wall and the
+laptop a presenter brings: while both share, the one that started last is shown, and when it stops the other one is
+shown again. One printed QR per room is enough. A newly set-up PC gets its own room (1 PC = 1 room, no setup). From
+the tray, **Share to** ▸ shares into any room for this session (a visiting laptop needs no admin setup).
+
+The PIN changes every day at `PAIRING_ROTATE_AT` (server, default 04:00) and on **New link**; phones already
+watching keep watching. Starting or stopping a share does not change it, so printed and wall QRs stay valid.
+
 ## Tray menu
 
 Left-click the icon: the QR window. Right-click: the menu, top to bottom:
 
-- status (● LIVE · N watching / Not sharing / Screen locked / Reconnecting…) and the PIN with the short link;
-- **Share screen** ▸ / **Share a window** ▸ / **Stop sharing** (presenters) or **Pause sharing** (always-on);
+- status (● LIVE in <room> · N watching / Not sharing / Screen locked / Reconnecting…) and the PIN with the short link;
+- **Start sharing** (the screen pinned in the admin, else `display` from the config), **Share screen** ▸ (every
+  connected screen, the main one marked), **Share a window** ▸, **Stop sharing**, **Share to** ▸ (the rooms; this PC's
+  room first), **Start sharing automatically when Windows starts** (also in the admin: for PCs that always show their
+  screen, such as an LED wall PC);
 - **Show QR code…**: a normal window with the QR, the short link and the PIN in large text. Drag it to any screen;
   double-click or F11 for full screen, Esc to leave it. It updates by itself when the link or PIN changes. Being a
   normal window it is in the stream when it is on the shared screen;
 - **Copy viewer link**;
-- **New link (disconnects everyone)**, **Disconnect everyone (same link)**;
+- **New link (disconnects everyone)**, **Disconnect everyone (same link)**: everyone stops now and needs the (new)
+  link or PIN;
 - **More** ▸ measurement pattern, start with Windows, set up again, config file, log, check for updates; **Quit**.
+
+While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared area (not part
+of the stream). Without a screen pinned in the admin, a PowerPoint slideshow that starts on another screen is shared
+instead and the chosen screen again when it ends; a pinned screen wins. **Stop sharing** ends it; phones show
+"Waiting for the screen to be shared" and start again by themselves next time. With auto-start the app shares from
+boot, reconnects forever and needs nobody; Stop sharing still stops it until the next start.
 
 Windows notifications: sharing started / stopped, viewer milestones (first viewer, 10, 25, 50, 100 …), relay
 connection lost (after 10 s) and back, update installed.
-
-## Presenter mode (default)
-
-- **Share a screen** ▸ every connected screen by name and resolution ("DELL P2422H, primary (1920×1080)"),
-  or the `region` from the config; **Share a window** ▸ an open window. The lists follow screens being plugged in
-  or out.
-- While sharing a screen, a PowerPoint slideshow that starts on another screen is shared instead, and the chosen
-  screen again when it ends (always; no setting).
-- While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared screen
-  (not part of the stream).
-- Each new share session gets a new link (new code in it); the previous audience is disconnected.
-- **Copy viewer link** puts the full link (with the PIN) on the clipboard, to paste into a chat or a slide.
-- **Disconnect everyone** / **New link (disconnects everyone)**: everyone stops now and needs the (new) link or PIN.
-- **Stop sharing** ends it; phones show "Waiting for the screen to be shared" and start again by themselves next time.
-
-## Always-on mode (fixed installs)
-
-Set in the admin (machine → Mode). The app shares `display` (and `region`, e.g. the 9:16 part of an LED wall) from
-boot, reconnects forever and needs nobody. **Pause** exists for maintenance only. Its code changes daily (server
-`PAIRING_ROTATE_AT`, default 04:00); phones already watching keep watching.
 
 ## Several screens
 
 Screens are chosen by a stable id (the monitor's device path), not by Windows' numbering, so replugging or
 reordering monitors does not switch what is shared. The heartbeat reports every connected screen (name, size,
-position, primary) and the admin shows them: for an always-on machine pick its **Screen** on the machine page (it
-wins over `display` in the config). If the chosen screen is not connected the primary is shared and the tray and
+position, primary) and the admin shows them: pin a **Screen** on the machine page (Start sharing and auto-start
+share it; it wins over `display` in the config). If the chosen screen is not connected the primary is shared and the tray and
 the admin say so; the chosen screen is shared again as soon as it is back. Each screen is captured at its native
 size and the layers are scaled from that, so screens with different resolutions and scaling (DPI) work side by side.
 
@@ -71,12 +72,6 @@ locked" instead of a black picture. Unlocking starts a fresh capture within abou
 restarts by itself when the display or window it shares goes away, when the GPU is reset (driver update), and
 once when the picture has been pure black for 5 s while the screen is unlocked (a capture that did not recover;
 a black slide is left alone after that one restart). A resolution change restarts the stream at the new size.
-
-## Takeover (laptop + PC on one wall)
-
-In the admin, set the laptop to *take over* the PC's link. While the laptop shares, phones on the PC's link see the
-laptop; when it stops, the PC's picture returns. One QR and code (the PC's) is enough for the wall: the laptop's QR window
-shows the PC's, and its disconnect actions act on the PC's channel.
 
 ## Quality and load
 
@@ -103,9 +98,9 @@ the admin (machine page → Health).
 
 Checked at start and every 6 hours from GitHub Releases (or `update_url`). Each release exe is signed with minisign;
 the public key is built in and the signature must name the exact version. The admin sets the channel (stable / beta)
-or holds a machine at its version. A presenter machine applies an update only while it is not on screen. An always-on
-machine is always on screen, so it applies once nobody has watched it for 10 minutes or inside the nightly window
-03:00–05:00 (its local time), whichever comes first; server defaults `UPDATE_IDLE_MINUTES` / `UPDATE_WINDOW`, and the
+or holds a machine at its version. A machine applies an update while it is not sharing, or while sharing once nobody
+has watched it for 10 minutes or inside the nightly window 03:00–05:00 (its local time), whichever comes first (it
+shares again after the restart); server defaults `UPDATE_IDLE_MINUTES` / `UPDATE_WINDOW`, and the
 admin can change both per machine (machine page → Health). If the new version does not report healthy within 90 s the
 old one is restored and the new one is never tried again on that machine.
 

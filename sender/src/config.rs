@@ -36,14 +36,14 @@ pub struct Config {
     /// Name shown in the admin when enrolling (default: the computer name)
     #[serde(default)]
     pub name: Option<String>,
-    /// Display for always-on mode: 1, 2, ... as numbered in Windows; 0 = primary. The screen picked in the admin
-    /// (by stable id) takes precedence.
+    /// Display that Start sharing (and auto-start) shares: 1, 2, ... as numbered in Windows; 0 = primary. The screen
+    /// pinned in the admin (by stable id) takes precedence.
     #[serde(default)]
     pub display: u32,
     /// Ignored since 0.1.8: presenters always follow a running slideshow to its screen (kept so older configs load)
     #[serde(default = "yes")]
     pub follow_slideshow: bool,
-    /// Part of that display to capture, in its pixels (always-on mode / "Share region")
+    /// Part of that display to capture, in its pixels (Start sharing / "Part of …" in the tray)
     #[serde(default)]
     pub region: Option<Region>,
     /// Encoded size of the top layer; 0 = the captured size, scaled so the long side is at most 1920
@@ -79,6 +79,9 @@ pub struct Config {
     /// Alternative update source (a mirror of the GitHub release assets), for venues without internet
     #[serde(default)]
     pub update_url: Option<String>,
+    /// Room the tray shares to (code), when not the machine's own room; set by the tray, never in the file
+    #[serde(skip)]
+    pub share_room: Option<String>,
 }
 
 fn default_fps() -> u32 {
@@ -108,9 +111,9 @@ device_token = "rcd_paste_the_token_here"
 # enroll_key = ""
 # name = "Room 3 laptop"
 
-# Always-on machines share this display (1, 2, ... as numbered in Windows settings; 0 = primary), optionally a
-# part of it; a screen picked on the machine's admin page wins. Presenters pick a screen or window from the tray
-# (and follow a PowerPoint slideshow to its screen while it runs).
+# Start sharing (and auto-start) shares this display (1, 2, ... as numbered in Windows settings; 0 = primary),
+# optionally a part of it; a screen pinned on the machine's admin page wins. The tray can also share any screen or
+# window. Without a pinned screen the share follows a PowerPoint slideshow to its screen while it runs.
 display = 0
 # region = { x = 0, y = 0, width = 1080, height = 1920 }
 
@@ -216,8 +219,12 @@ impl Config {
         self.server_url.trim_end_matches('/')
     }
 
+    /// WHIP endpoint; with a room to share to other than the machine's own: `?room=<code>`.
     pub fn whip_url(&self) -> String {
-        format!("{}/api/ingest/whip", self.server())
+        match &self.share_room {
+            Some(r) => format!("{}/api/ingest/whip?room={r}", self.server()),
+            None => format!("{}/api/ingest/whip", self.server()),
+        }
     }
 
     /// Output size for a capture area: config override, else the area scaled to a long side of at most 1920,
@@ -377,6 +384,8 @@ mod tests {
         assert!(Config::parse(&TEMPLATE.replace("# enroll_key = \"\"", "enroll_key = \"k\"")).is_ok());
         let cfg = Config::parse(&filled()).unwrap();
         assert_eq!(cfg.whip_url(), "https://cast.example.org/api/ingest/whip");
+        let to = Config { share_room: Some("main-hall".into()), ..cfg.clone() };
+        assert_eq!(to.whip_url(), "https://cast.example.org/api/ingest/whip?room=main-hall");
     }
 
     #[test]
