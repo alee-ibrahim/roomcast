@@ -133,7 +133,7 @@ export class RoomPlayer {
           await firstFrame(el, 5_000);
           break;
         } catch {
-          if (this.#want !== want || !pub.isSubscribed || this.room.state === "disconnected") throw new Error("gone");
+          if (this.#want !== want || !pub.isSubscribed || (this.room.state as string) === "disconnected") throw new Error("gone");
           this.#log("still waiting for the first frame");
         }
       }
