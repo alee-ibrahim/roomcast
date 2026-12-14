@@ -24,7 +24,10 @@ phones pair with the channel's code (in the QR, on the screen) once and keep wat
    - **Testing**: `CADDY_TLS=tls internal` (the default in `.env.example`). Caddy issues a certificate from its own
      local CA. Phones show a warning until you install the root:
      `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .` and install it on the test phones
-     (iOS: AirDrop/mail it, then Settings → General → About → Certificate Trust Settings).
+     (iOS: AirDrop/mail it, then Settings → General → About → Certificate Trust Settings). On iPhones this is
+     required, not optional: tapping through the warning loads the page, but WebKit still refuses the video
+     server's WebSocket on the untrusted certificate, so the page stays on "Connecting" (the viewer then says
+     "Can't reach the video server"). Android Chrome carries the exception over to the WebSocket.
    - **Real events**: point a real domain (public DNS A record) at the LAN IP and get a certificate with **DNS-01**
      (Let's Encrypt cannot reach a LAN IP over HTTP). Either an ACME client (`lego`, `acme.sh`, certbot with a DNS
      plugin) writes `fullchain.pem` / `privkey.pem` to `deploy/compose/certs/` and you set
