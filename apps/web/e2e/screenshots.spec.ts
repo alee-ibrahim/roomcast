@@ -65,6 +65,19 @@ for (const w of WIDTHS) {
     await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
     await shot(page, "07-machine-detail-pc", w);
+    // Disconnect actions (confirm dialogs; cancelled so the seeded codes stay valid for the viewer shots).
+    await page.getByRole("button", { name: "Disconnect all viewers" }).click();
+    await page.getByRole("alertdialog").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/07b-machine-disconnect-all-${w}.png` });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("alertdialog").waitFor({ state: "hidden", timeout: 20_000 });
+    await page.getByRole("button", { name: "Disconnect + new code" }).click();
+    await page.getByRole("alertdialog").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/07c-machine-disconnect-new-code-${w}.png` });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("alertdialog").waitFor({ state: "hidden", timeout: 20_000 });
 
     await page.goto("/admin/machines");
     await page.getByRole("link", { name: "Main Hall laptop" }).first().click();

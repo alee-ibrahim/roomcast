@@ -68,7 +68,8 @@ export function viewerRoutes(deps: Deps) {
   const { cfg, db, relay, live, signer } = deps;
   const app = new Hono();
   const joinLimiter = new RateLimiter(60, 60_000);
-  // Code guesses: 10 a minute per address (31^6 ≈ 900 million codes).
+  // Code guesses: 10 wrong ones a minute per address (31^6 ≈ 900 million codes). Right codes do not count, so a
+  // roomful of phones behind one NAT address can all pair at once.
   const pairLimiter = new RateLimiter(10, 60_000);
   const enrollLimiter = new RateLimiter(10, 60_000);
 
@@ -103,13 +104,19 @@ export function viewerRoutes(deps: Deps) {
     c.header("cache-control", "no-store");
     const code = c.req.param("code");
     const ip = clientIp(c, cfg.TRUST_PROXY);
-    if (!pairLimiter.allow(ip)) return c.json({ error: "busy" }, 429);
+    if (pairLimiter.blocked(ip)) return c.json({ error: "busy" }, 429);
     const m = await machineByCode(db, code);
-    if (!m) return c.json({ error: "not_found" }, 404);
+    if (!m) {
+      pairLimiter.allow(ip);
+      return c.json({ error: "not_found" }, 404);
+    }
     if (!cfg.pairing) return c.json({ ok: true });
     const body = (await c.req.json().catch(() => ({}))) as { code?: unknown };
     const typed = normalizePairingCode(typeof body.code === "string" ? body.code : "");
-    if (!typed || !m.pairing_code || !safeEqual(typed, m.pairing_code)) return c.json({ error: "wrong_code" }, 401);
+    if (!typed || !m.pairing_code || !safeEqual(typed, m.pairing_code)) {
+      pairLimiter.allow(ip);
+      return c.json({ error: "wrong_code" }, 401);
+    }
     const id = randomUUID();
     await db.query("insert into viewer_sessions (id, machine_id, epoch, ip, user_agent) values ($1, $2, $3, $4, $5)", [
       id,

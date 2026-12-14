@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { PAIRING_RE, newPairingCode, normalizePairingCode } from "../src/channels.ts";
+import { RateLimiter } from "../src/context.ts";
 import { Signer } from "../src/tokens.ts";
+
+describe("pairing rate limit", () => {
+  it("blocks only after the limit of recorded (wrong) tries", () => {
+    const l = new RateLimiter(2, 60_000);
+    expect(l.blocked("ip")).toBe(false);
+    l.allow("ip");
+    expect(l.blocked("ip")).toBe(false);
+    l.allow("ip");
+    expect(l.blocked("ip")).toBe(true);
+    expect(l.blocked("other")).toBe(false);
+  });
+});
 
 describe("pairing codes", () => {
   it("are 6 characters from the unambiguous alphabet", () => {

@@ -60,7 +60,6 @@ fn stop_stream(stream: Option<Stream>) {
     }
 }
 
-/// Last mode the server gave us, so an always-on machine starts sharing at boot before the first heartbeat.
 /// Runs a tray action on the server in the background (the tray never waits on the network); the next heartbeat
 /// brings the new code / viewer count.
 fn server_action(cfg: Config, action: &'static str, body: serde_json::Value) {
@@ -71,6 +70,7 @@ fn server_action(cfg: Config, action: &'static str, body: serde_json::Value) {
     });
 }
 
+/// Last mode the server gave us, so an always-on machine starts sharing at boot before the first heartbeat.
 fn cached_mode() -> String {
     std::fs::read_to_string(config::dir().join("mode"))
         .map(|s| s.trim().to_string())

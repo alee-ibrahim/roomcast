@@ -49,6 +49,12 @@ export class RateLimiter {
     e.n++;
     return e.n <= this.limit;
   }
+
+  /** True while `key` is over the limit; does not count as a hit (pair with `allow` to record only failures). */
+  blocked(key: string): boolean {
+    const e = this.#hits.get(key);
+    return !!e && e.reset > Date.now() && e.n >= this.limit;
+  }
 }
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
