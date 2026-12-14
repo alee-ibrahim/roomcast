@@ -75,6 +75,8 @@ const schema = z.object({
   JOIN_RATE_LIMIT: z.coerce.number().int().min(1).default(60),
   /** Wrong pairing codes per channel per minute (all addresses together) before its code entry locks for 60 s. */
   PAIR_CHANNEL_LIMIT: z.coerce.number().int().min(1).default(30),
+  /** Wrong PINs on the start page per minute across all addresses before it pauses for 60 s (see docs/deploy.md). */
+  PAIR_GLOBAL_LIMIT: z.coerce.number().int().min(1).default(30),
   /** Trust X-Forwarded-For (behind a reverse proxy / tunnel). */
   TRUST_PROXY: z.stringbool().default(true),
   /** Fake relay state (no LiveKit) for demos and UI screenshots. */

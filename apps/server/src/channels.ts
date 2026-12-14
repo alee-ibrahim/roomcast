@@ -37,10 +37,28 @@ export function newPairingCode(): string {
   return s;
 }
 
+/**
+ * A new PIN that no active channel has (the start page finds the channel by its PIN alone). With up to a few hundred
+ * channels in 923,521 codes a collision is rare; a partial unique index (migration 0006) backs this up.
+ */
+export async function freePairingCode(db: Db): Promise<string> {
+  for (let i = 0; i < 50; i++) {
+    const code = newPairingCode();
+    const taken = (await db.query("select 1 from machines where pairing_code = $1 and revoked_at is null", [code])).rowCount;
+    if (!taken) return code;
+  }
+  throw new Error("no free pairing code");
+}
+
 /** What a viewer typed (any case, spaces or dashes) -> the code, or null if it cannot be one. */
 export function normalizePairingCode(input: string): string | null {
   const c = input.replace(/[\s-]/g, "").toUpperCase();
   return PAIRING_RE.test(c) ? c : null;
+}
+
+/** The active channel whose current PIN this is (start page), if any. */
+export async function machineByPin(db: Db, pin: string): Promise<MachineRow | undefined> {
+  return (await db.query<MachineRow>("select * from machines where pairing_code = $1 and revoked_at is null", [pin])).rows[0];
 }
 
 export async function machineByCode(db: Db, code: string): Promise<MachineRow | undefined> {
@@ -75,7 +93,7 @@ export async function rotatePairingCode(db: Db, id: string): Promise<MachineRow 
   return (
     await db.query<MachineRow>("update machines set pairing_code = $2, pairing_rotated_at = now() where id = $1 returning *", [
       id,
-      newPairingCode(),
+      await freePairingCode(db),
     ])
   ).rows[0];
 }
@@ -102,7 +120,7 @@ export async function disconnectViewers(
               pairing_code = case when $2::boolean then $3 else pairing_code end,
               pairing_rotated_at = case when $2::boolean then now() else pairing_rotated_at end
         where id = $1 returning *`,
-      [id, newCode, newPairingCode()],
+      [id, newCode, newCode ? await freePairingCode(db) : null],
     )
   ).rows[0];
   if (!m) return undefined;

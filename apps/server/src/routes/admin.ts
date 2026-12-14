@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
-import { CODE_RE, disconnectViewers, freeCode, newPairingCode, qrInfo, removeViewers, rotatePairingCode } from "../channels.ts";
+import { CODE_RE, disconnectViewers, freeCode, freePairingCode, qrInfo, removeViewers, rotatePairingCode } from "../channels.ts";
 import { type AppEnv, type Deps, audit } from "../context.ts";
 import type { MachineRow, ViewerStatsRow } from "../db.ts";
 import { lkRoom, sourceIdentity } from "../livekit.ts";
@@ -127,7 +127,7 @@ export function adminRoutes(deps: Deps) {
       await db.query(
         `insert into machines (id, code, name, mode, token_hash, token_prefix, pairing_code, pairing_rotated_at)
          values ($1, $2, $3, $4, $5, $6, $7, now())`,
-        [id, code, body.data.name, body.data.mode, sha256(token), token.slice(0, 10), newPairingCode()],
+        [id, code, body.data.name, body.data.mode, sha256(token), token.slice(0, 10), await freePairingCode(db)],
       );
     } catch (err) {
       if ((err as { code?: string }).code === "23505") return c.json({ error: "code_taken" }, 409);

@@ -44,7 +44,7 @@ const DEMO_PAIRING: Record<string, string> = {
   "hall-laptop": "Q4XN8W",
   k7m2: "K7M2QX",
   p4tz: "P4TZ9C",
-  "press-pc": "R3SV6M",
+  "press-pc": "R3SV", // a 4-character PIN (new style; the start page test types it)
   w9rd: "W9RD2F",
 };
 

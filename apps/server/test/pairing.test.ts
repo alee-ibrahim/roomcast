@@ -125,3 +125,60 @@ describe("POST /api/channels/:code/pair", () => {
     expect((await pair(app, "203.0.113.3", "7KPH")).status).toBe(200);
   });
 });
+
+describe("POST /api/pair (start page: PIN only)", () => {
+  beforeEach(() => vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] }));
+  afterEach(() => vi.useRealTimers());
+
+  const machines = [
+    { id: "m1", code: "lounge", name: "Lounge", pairing_code: "7KPH", epoch: 1, revoked_at: null },
+    { id: "m2", code: "hall", name: "Hall", pairing_code: "Q4XN8W", epoch: 1, revoked_at: null },
+  ];
+  const db = {
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes("where pairing_code = $1")) {
+        const rows = machines.filter((m) => m.pairing_code === params[0]);
+        return { rows, rowCount: rows.length };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  } as unknown as Db;
+  const routes = () =>
+    viewerRoutes({ cfg: loadConfig(env), db, relay: {} as Deps["relay"], live: {} as Deps["live"], signer: new Signer("s".repeat(32)) });
+  const pin = (app: Hono, ip: string, code: string) =>
+    app.request("/api/pair", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": ip },
+      body: JSON.stringify({ code }),
+    });
+
+  it("finds the channel by its PIN, pairs it and names it", async () => {
+    const app = routes();
+    const res = await pin(app, "198.51.100.1", "7kph");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, channel: { code: "lounge", name: "Lounge" } });
+    expect(res.headers.get("set-cookie")).toContain("rc_v_lounge=");
+    // Older 6-character codes work too.
+    expect((await pin(app, "198.51.100.1", "q4xn8w")).status).toBe(200);
+    expect((await pin(app, "198.51.100.1", "AAAA")).status).toBe(401);
+  });
+
+  it("pauses after 30 wrong PINs a minute across all addresses; addresses without wrong PINs still get in", async () => {
+    const app = routes();
+    for (let i = 0; i < 30; i++) expect((await pin(app, `203.0.113.${i}`, "AAAA")).status).toBe(401);
+    expect((await pin(app, "203.0.113.5", "7KPH")).status).toBe(429);
+    // A fresh guesser gets one try, then is refused.
+    expect((await pin(app, "198.51.100.60", "BBBB")).status).toBe(401);
+    expect((await pin(app, "198.51.100.60", "7KPH")).status).toBe(429);
+    // Someone typing the right PIN with no wrong ones is not affected.
+    expect((await pin(app, "198.51.100.77", "7KPH")).status).toBe(200);
+    vi.setSystemTime(1_000_000 + 61_000);
+    expect((await pin(app, "203.0.113.5", "7KPH")).status).toBe(200);
+  });
+
+  it("per address: 10 wrong PINs a minute", async () => {
+    const app = routes();
+    for (let i = 0; i < 10; i++) expect((await pin(app, "192.0.2.9", "AAAA")).status).toBe(401);
+    expect((await pin(app, "192.0.2.9", "7KPH")).status).toBe(429);
+  });
+});

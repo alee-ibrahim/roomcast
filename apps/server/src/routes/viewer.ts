@@ -7,8 +7,9 @@ import {
   CODE_RE,
   disconnectViewers,
   freeCode,
+  freePairingCode,
   machineByCode,
-  newPairingCode,
+  machineByPin,
   normalizePairingCode,
   qrInfo,
   sessionValid,
@@ -90,6 +91,9 @@ export function viewerRoutes(deps: Deps) {
   // across all addresses lock its code entry for 60 s (PairGuard). Right codes do not count, so a roomful of phones
   // behind one NAT address can all pair at once.
   const pairGuard = new PairGuard(10, cfg.PAIR_CHANNEL_LIMIT, 60_000);
+  // Start page (PIN only): the same lock, keyed on one global key instead of a channel.
+  const rootGuard = new PairGuard(10, cfg.PAIR_GLOBAL_LIMIT, 60_000);
+  const ROOT = "*";
   const enrollLimiter = new RateLimiter(10, 60_000);
 
   /**
@@ -141,6 +145,12 @@ export function viewerRoutes(deps: Deps) {
       pairGuard.wrong(ip, m.id);
       return c.json({ error: "wrong_code" }, 401);
     }
+    await startSession(c, m, ip);
+    return c.json({ ok: true });
+  });
+
+  /** A viewer session for this channel: row + signed cookie (path /, named after the channel). */
+  async function startSession(c: Context, m: MachineRow, ip: string) {
     const id = randomUUID();
     await db.query("insert into viewer_sessions (id, machine_id, epoch, ip, user_agent) values ($1, $2, $3, $4, $5)", [
       id,
@@ -149,14 +159,33 @@ export function viewerRoutes(deps: Deps) {
       ip,
       (c.req.header("user-agent") ?? "").slice(0, 300),
     ]);
-    setCookie(c, viewerCookie(code), await signer.signViewer({ sid: id, room: m.id, epoch: m.epoch }, COOKIE_MAX_AGE), {
+    setCookie(c, viewerCookie(m.code), await signer.signViewer({ sid: id, room: m.id, epoch: m.epoch }, COOKIE_MAX_AGE), {
       httpOnly: true,
       secure: cfg.secureCookies,
       sameSite: "Lax",
       path: "/",
       maxAge: COOKIE_MAX_AGE,
     });
-    return c.json({ ok: true });
+  }
+
+  // Start page: the PIN alone finds the channel (PINs are unique among active channels) and pairs. Guessing here
+  // reaches every channel at once, so on top of the per-address limit there is one global cap across all addresses
+  // (PAIR_GLOBAL_LIMIT wrong PINs a minute lock this entry for 60 s; addresses without a wrong PIN still get in).
+  app.post("/api/pair", async (c) => {
+    c.header("cache-control", "no-store");
+    if (!cfg.pairing) return c.json({ error: "not_found" }, 404);
+    const ip = clientIp(c, cfg.TRUST_PROXY);
+    if (!pairGuard.mayTry(ip, null) || !rootGuard.mayTry(ip, ROOT)) return c.json({ error: "busy" }, 429);
+    const body = (await c.req.json().catch(() => ({}))) as { code?: unknown };
+    const typed = normalizePairingCode(typeof body.code === "string" ? body.code : "");
+    const m = typed ? await machineByPin(db, typed) : undefined;
+    if (!typed || !m?.pairing_code || !safeEqual(typed, m.pairing_code)) {
+      pairGuard.wrong(ip, null);
+      rootGuard.wrong(ip, ROOT);
+      return c.json({ error: "wrong_code" }, 401);
+    }
+    await startSession(c, m, ip);
+    return c.json({ ok: true, channel: { code: m.code, name: m.name } });
   });
 
   // NTP-style clock sync for diagnostics (viewers and senders).
@@ -288,7 +317,7 @@ export function viewerRoutes(deps: Deps) {
     await db.query(
       `insert into machines (id, code, name, token_hash, token_prefix, pairing_code, pairing_rotated_at, last_ip)
        values ($1, $2, $3, $4, $5, $6, now(), $7)`,
-      [id, code, body.data.name, sha256(token), token.slice(0, 10), newPairingCode(), clientIp(c, cfg.TRUST_PROXY)],
+      [id, code, body.data.name, sha256(token), token.slice(0, 10), await freePairingCode(db), clientIp(c, cfg.TRUST_PROXY)],
     );
     await audit(db, `enroll:${body.data.name}`, "machine.enroll", id, { code });
     return c.json({ token, code }, 201);
