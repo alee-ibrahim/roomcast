@@ -26,7 +26,30 @@ async function login(page: Page) {
   await page.waitForURL("**/admin", { timeout: 20_000 });
 }
 
+// SSO-only sign-in (LOCAL_LOGIN=off): the page normally hands straight over to the identity provider, so these
+// show the states a person actually sees on it: signed out, refused (not in an allowed group), group overage.
+const SSO_ONLY = { local: false, oidc: true, oidcLabel: "Sign in with Microsoft", mode: "cloud", accessMode: "pairing" };
+
 for (const w of WIDTHS) {
+  test(`sso-only login @${w}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: height(w) });
+    await page.route("**/api/auth/config", (r) => r.fulfill({ json: SSO_ONLY }));
+    await page.route("**/api/auth/oidc/start**", (r) => r.fulfill({ status: 200, body: "idp" }));
+    for (const [name, query, button] of [
+      ["01b-login-sso-signed-out", "signed_out=1", "Sign in with Microsoft"],
+      ["01c-login-sso-refused", "error=forbidden", "Use a different account"],
+      ["01d-login-sso-groups-overage", "error=groups_overage", "Use a different account"],
+    ] as const) {
+      await page.goto(`/admin/login?${query}`);
+      await page.getByRole("link", { name: button }).waitFor({ timeout: 20_000 });
+      await expect(page.getByLabel("Password")).toHaveCount(0);
+      await shot(page, name, w);
+    }
+    // Without an error or sign-out the page goes straight to the identity provider.
+    await page.goto("/admin/login");
+    await page.waitForURL("**/api/auth/oidc/start", { timeout: 20_000 });
+  });
+
   test(`pages @${w}`, async ({ page, browser }) => {
     await page.setViewportSize({ width: w, height: height(w) });
 

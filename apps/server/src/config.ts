@@ -24,13 +24,21 @@ const schema = z.object({
   ENROLL_KEY: z.string().min(16).optional(),
   ADMIN_EMAIL: z.string().optional(),
   ADMIN_PASSWORD: z.string().optional(),
+  /**
+   * Email/password admin sign-in. auto (default): on when ADMIN_EMAIL and ADMIN_PASSWORD are set. off: disabled even
+   * if they are set (SSO only). on: required (startup fails without them). Break-glass for an SSO-only server: set
+   * LOCAL_LOGIN=on (or remove it) with ADMIN_EMAIL/ADMIN_PASSWORD and restart.
+   */
+  LOCAL_LOGIN: z.enum(["auto", "on", "off"]).default("auto"),
   OIDC_ISSUER: z.string().optional(),
   OIDC_CLIENT_ID: z.string().optional(),
   OIDC_CLIENT_SECRET: z.string().optional(),
   OIDC_LABEL: z.string().default("Sign in with SSO"),
   OIDC_SCOPES: z.string().default("openid email profile"),
   OIDC_ADMIN_EMAILS: z.string().optional(),
+  /** Group IDs (from the groups claim) whose members may sign in. OIDC_ALLOWED_GROUPS is an alias; both are merged. */
   OIDC_ADMIN_GROUPS: z.string().optional(),
+  OIDC_ALLOWED_GROUPS: z.string().optional(),
   OIDC_GROUPS_CLAIM: z.string().default("groups"),
   /** local (venue LAN server, the default) or cloud (public VPS). Informational (shown in the admin). */
   ROOMCAST_MODE: z.enum(["local", "cloud"]).default("local"),
@@ -94,14 +102,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const mediaNatIps = list(parsed.MEDIA_NAT_IPS);
   const badNat = mediaNatIps.filter((s) => s !== "auto" && !isIPv4(s));
   if (badNat.length) throw new Error(`MEDIA_NAT_IPS: not an IPv4 address: ${badNat.join(", ")}`);
+  const hasLocalCreds = Boolean(parsed.ADMIN_EMAIL && parsed.ADMIN_PASSWORD);
+  if (parsed.LOCAL_LOGIN === "on" && !hasLocalCreds) throw new Error("LOCAL_LOGIN=on needs ADMIN_EMAIL and ADMIN_PASSWORD");
   const publicUrl = parsed.PUBLIC_URL.replace(/\/+$/, "");
   return {
     ...parsed,
     PUBLIC_URL: publicUrl,
     adminEmails: list(parsed.OIDC_ADMIN_EMAILS).map((e) => e.toLowerCase()),
-    adminGroups: list(parsed.OIDC_ADMIN_GROUPS),
+    adminGroups: [...new Set([...list(parsed.OIDC_ADMIN_GROUPS), ...list(parsed.OIDC_ALLOWED_GROUPS)])],
     livekitPublicUrl: (parsed.LIVEKIT_PUBLIC_URL ?? `${publicUrl.replace(/^http/, "ws")}/lk`).replace(/\/+$/, ""),
-    localLogin: Boolean(parsed.ADMIN_EMAIL && parsed.ADMIN_PASSWORD),
+    localLogin: parsed.LOCAL_LOGIN !== "off" && hasLocalCreds,
     oidc: Boolean(parsed.OIDC_ISSUER && parsed.OIDC_CLIENT_ID),
     secureCookies: parsed.PUBLIC_URL.startsWith("https://"),
     pairing: parsed.ACCESS_MODE === "pairing",

@@ -76,7 +76,7 @@ function initials(name: string) {
 function UserMenu({ me }: { me: Me }) {
   const signOut = async () => {
     await api("/api/auth/logout", { method: "POST" });
-    location.assign("/admin/login");
+    location.assign("/admin/login?signed_out=1");
   };
   return (
     <DropdownMenu>

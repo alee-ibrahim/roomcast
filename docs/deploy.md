@@ -91,8 +91,27 @@ Egress is the main cost: viewers × the layer they get (~1–3.5 Mbps each for s
 
 - Local admin: `ADMIN_EMAIL` + `ADMIN_PASSWORD`.
 - Any OIDC provider (Entra ID, Google, Keycloak, Authentik, …): `OIDC_ISSUER`, `OIDC_CLIENT_ID`,
-  `OIDC_CLIENT_SECRET`, allow-list `OIDC_ADMIN_EMAILS` and/or `OIDC_ADMIN_GROUPS` (`OIDC_GROUPS_CLAIM`, default
-  `groups`). Redirect URI: `https://<DOMAIN>/api/auth/oidc/callback`.
+  `OIDC_CLIENT_SECRET`, allow-list `OIDC_ADMIN_EMAILS` and/or `OIDC_ALLOWED_GROUPS` (comma list of group IDs from
+  the token's groups claim; `OIDC_ADMIN_GROUPS` is the older name, both work; `OIDC_GROUPS_CLAIM`, default
+  `groups`). Everyone else is refused with a message on the sign-in page. Redirect URI:
+  `https://<DOMAIN>/api/auth/oidc/callback`.
+- SSO only: `LOCAL_LOGIN=off` hides and disables the email/password form even when `ADMIN_EMAIL`/`ADMIN_PASSWORD`
+  are set, and `/admin` goes straight to the identity provider (except after signing out or a refusal).
+  `LOCAL_LOGIN` is `auto` by default (on when both are set); `on` makes startup fail without them.
+  **Break-glass** (identity provider down): set `LOCAL_LOGIN=on` (keep `ADMIN_EMAIL`/`ADMIN_PASSWORD` in the
+  secret) and restart; set it back to `off` afterwards.
+
+### Entra ID
+
+1. App registration, single tenant, platform **Web**, redirect URI as above; a client secret.
+2. Token configuration → **Add groups claim** → *Groups assigned to the application*, ID token: *Group ID*.
+3. Enterprise application → Properties → **Assignment required** = Yes; Users and groups → add the admin group(s).
+4. `OIDC_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0`, `OIDC_ALLOWED_GROUPS=<group object id>`,
+   `OIDC_LABEL="Sign in with Microsoft"`. The server must reach `login.microsoftonline.com:443`.
+
+"Groups assigned to the application" keeps the claim small. With "all security groups", a user in more than ~200
+groups gets no list (Entra "group overage"); roomcast does not call Microsoft Graph and refuses such a sign-in with
+a message saying so.
 
 ## Updating the server
 
