@@ -31,7 +31,7 @@ pub struct ChannelRef {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct QrInfo {
-    /// What the QR encodes: the link, with `?c=<code>` in pairing mode (a scan pairs the phone at once)
+    /// What the QR encodes: the full link, `/s/<channel>/<code>` in pairing mode (opening it pairs the phone)
     pub url: String,
     /// The permanent link to tell people
     pub link: String,
@@ -67,6 +67,9 @@ pub struct DeviceConfig {
     pub qr: QrInfo,
     pub now: i64,
     pub update: Option<UpdatePolicy>,
+    /// Screen picked in the admin (stable id, see `screens`); None = the config's `display`
+    #[serde(default)]
+    pub screen: Option<String>,
 }
 
 impl DeviceConfig {

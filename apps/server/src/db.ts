@@ -61,6 +61,25 @@ export interface SenderStats {
   encoder?: string | null;
   display?: string | null;
   droppedFrames?: number | null;
+  /** connected screens (stable id, friendly name, size, position, primary) */
+  screens?: SenderScreen[];
+  /** id of the screen being shared */
+  screen?: string | null;
+  /** the chosen screen is not connected: sharing the primary instead */
+  screenFallback?: boolean;
+  /** following a slideshow to another screen */
+  following?: boolean;
+}
+
+export interface SenderScreen {
+  id: string;
+  name: string;
+  number: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  primary: boolean;
 }
 
 export interface MachineRow {
@@ -86,6 +105,7 @@ export interface MachineRow {
   update_pin: string | null;
   update_idle_minutes: number | null;
   update_window: string | null;
+  screen_id: string | null;
   stats: SenderStats | null;
   stats_at: Date | null;
 }

@@ -43,6 +43,25 @@ export interface SenderStats {
   encoder?: string | null;
   display?: string | null;
   droppedFrames?: number | null;
+  /** connected screens, by stable id */
+  screens?: SenderScreen[];
+  /** id of the screen being shared */
+  screen?: string | null;
+  /** the chosen screen is not connected: sharing the primary instead */
+  screenFallback?: boolean;
+  /** following a slideshow to another screen */
+  following?: boolean;
+}
+
+export interface SenderScreen {
+  id: string;
+  name: string;
+  number: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  primary: boolean;
 }
 
 export interface UpdateWhen {
@@ -72,6 +91,8 @@ export interface Machine {
   /** Per-machine override (null = server default; 0 / "off" = rule off) */
   updateIdleMinutes: number | null;
   updateWindow: string | null;
+  /** Screen an always-on machine shares (stable id from stats.screens); null = the sender's config */
+  screenId: string | null;
   /** Effective rules the sender gets (null = rule off) */
   updateWhen: UpdateWhen;
   updateDefaults: { idleMinutes: number; window: string };

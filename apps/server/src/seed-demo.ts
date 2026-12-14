@@ -24,6 +24,10 @@ interface Demo {
   encoder: string;
 }
 
+/** Stable screen ids as the sender reports them (monitor device paths). */
+const DESK_SCREEN = String.raw`\\?\display#dela1b3#1`;
+const WALL_SCREEN = String.raw`\\?\display#led0920#2`;
+
 // The LED wall pair: hall-laptop takes over hall-pc's channel while it shares.
 const machines: Demo[] = [
   { code: "hall-pc", name: "Main Hall media PC", mode: "auto", status: "Sharing", viewers: 0, version: "0.2.0", gpu: 4, encoder: "NVIDIA H.264 Encoder MFT" },
@@ -77,6 +81,14 @@ for (const [i, d] of machines.entries()) {
         encoder: d.encoder,
         display: "DISPLAY2",
         droppedFrames: 0,
+        // Two screens: a laptop/desk monitor and the LED wall (portrait); always-on hall-pc shares the wall.
+        screens: [
+          { id: DESK_SCREEN, name: "DELL P2422H", number: 1, x: 0, y: 0, width: 1920, height: 1080, primary: true },
+          { id: WALL_SCREEN, name: "LED wall", number: 2, x: 1920, y: 0, width: 1080, height: 1920, primary: false },
+        ],
+        screen: sharing ? (d.code === "hall-pc" ? WALL_SCREEN : DESK_SCREEN) : null,
+        screenFallback: false,
+        following: false,
         layers: sharing
           ? [
               { rid: "h", width: 720, height: 1280, kbps: 2400 },
@@ -90,6 +102,7 @@ for (const [i, d] of machines.entries()) {
 for (const d of machines) {
   if (d.into) await db.query("update machines set publish_into = $2 where id = $1", [ids.get(d.code), ids.get(d.into)]);
 }
+await db.query("update machines set screen_id = $1 where code = 'hall-pc' and screen_id is null", [WALL_SCREEN]);
 
 const agents = [
   "Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Mobile/15E148 Safari/604.1",

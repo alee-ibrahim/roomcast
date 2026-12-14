@@ -10,6 +10,7 @@ use super::pipeline::{self, Shared, Status, Target};
 use super::system;
 use crate::api::{self, DeviceConfig, VERSION};
 use crate::config::{self, Config};
+use crate::screens::{self, Choice, Screen};
 use crate::updater::{self, Staged};
 use anyhow::{Result, anyhow};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,8 +113,8 @@ fn icon(dot: [u8; 3]) -> Option<Icon> {
 /// Screen area being shared (for the overlays).
 fn shared_area(cfg: &Config, target: &Target) -> Option<RECT> {
     match target {
-        Target::Display { number, use_region } => {
-            let d = displays::find(*number)?;
+        Target::Display { id, use_region, .. } => {
+            let d = displays::find_id(id)?;
             Some(overlay::capture_rect(d.rect, if *use_region { cfg.region } else { None }))
         }
         Target::Window { hwnd, .. } => overlay::window_rect(*hwnd),
@@ -166,6 +167,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let link_item = MenuItem::new("", false, None);
     let share_sub = Submenu::new("Share a screen", true);
     let window_sub = Submenu::new("Share a window", true);
+    let follow_item =
+        CheckMenuItem::new("Follow slideshow", true, cfg.as_ref().is_none_or(|c| c.follow_slideshow), None);
     let stop_item = MenuItem::new("Stop sharing", false, None);
     let copy_item = MenuItem::new("Copy link", false, None);
     let disconnect_item = MenuItem::new("Disconnect all viewers", false, None);
@@ -185,6 +188,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         &PredefinedMenuItem::separator(),
         &share_sub,
         &window_sub,
+        &follow_item,
         &stop_item,
         &PredefinedMenuItem::separator(),
         &copy_item,
@@ -220,26 +224,26 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         for (item, _) in window_items.drain(..) {
             let _ = window_sub.remove(&item);
         }
-        for d in displays::list() {
-            let label = format!(
-                "Display {}{} ({}×{})",
-                d.number,
-                if d.primary { ", primary" } else { "" },
-                d.rect.right - d.rect.left,
-                d.rect.bottom - d.rect.top
-            );
-            let item = MenuItem::new(label, true, None);
+        let list = displays::list();
+        for d in &list {
+            let item = MenuItem::new(d.screen().label(), true, None);
             let _ = share_sub.append(&item);
-            share_items.push((item, Target::Display { number: d.number, use_region: false }));
+            share_items.push((item, Target::Display { id: d.id.clone(), name: d.friendly.clone(), use_region: false }));
         }
-        if let Some(r) = cfg.and_then(|c| c.region.map(|r| (c.display, r))) {
-            let item = MenuItem::new(
-                format!("Region of display {} ({}×{}, from the config)", r.0, r.1.width, r.1.height),
-                true,
-                None,
-            );
-            let _ = share_sub.append(&item);
-            share_items.push((item, Target::Display { number: r.0, use_region: true }));
+        let connected: Vec<Screen> = list.iter().map(|d| d.screen()).collect();
+        if let Some(c) = cfg {
+            if let (Some(r), Some(res)) = (c.region, screens::resolve(&Choice::Number(c.display), &connected)) {
+                let item = MenuItem::new(
+                    format!("Region of {} ({}×{}, from the config)", res.screen.name, r.width, r.height),
+                    true,
+                    None,
+                );
+                let _ = share_sub.append(&item);
+                share_items.push((
+                    item,
+                    Target::Display { id: res.screen.id.clone(), name: res.screen.name.clone(), use_region: true },
+                ));
+            }
         }
         for AppWindow { hwnd, title } in displays::windows(15) {
             let short: String = title.chars().take(50).collect();
@@ -258,12 +262,20 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let check_now = Arc::new(AtomicBool::new(true));
     let cfg_shared: Arc<Mutex<Option<Config>>> = Arc::new(Mutex::new(cfg.clone()));
     let streaming = Arc::new(AtomicBool::new(false));
+    // Screens for the heartbeat: every connected screen, the one shared, fallback / following state.
+    let screen_report: Arc<Mutex<serde_json::Value>> = Arc::new(Mutex::new(serde_json::Value::Null));
 
     // Heartbeat every 5 s: reports health (status, what is shared, CPU, GPU encode load, encode time, layers), gets
     // the mode, link/QR, live state, viewer count and update policy. Clock sync every 10 min.
     {
-        let (remote, cfg_shared, shared, paused, streaming) =
-            (remote.clone(), cfg_shared.clone(), shared.clone(), paused.clone(), streaming.clone());
+        let (remote, cfg_shared, shared, paused, streaming, screen_report) = (
+            remote.clone(),
+            cfg_shared.clone(),
+            shared.clone(),
+            paused.clone(),
+            streaming.clone(),
+            screen_report.clone(),
+        );
         std::thread::Builder::new().name("heartbeat".into()).spawn(move || {
             let agent = api::agent();
             let mut metrics = super::metrics::Metrics::new();
@@ -302,7 +314,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                     } else {
                         Vec::new()
                     };
-                    let health = serde_json::json!({
+                    let report = screen_report.lock().map(|r| r.clone()).unwrap_or_default();
+                    let mut health = serde_json::json!({
                         "status": status,
                         "sharing": if on { shared.display.lock().ok().and_then(|d| d.clone()) } else { None },
                         "cpuPct": metrics.cpu_pct(),
@@ -314,6 +327,9 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                         "display": shared.display.lock().ok().and_then(|d| d.clone()),
                         "droppedFrames": shared.dropped.load(Ordering::Relaxed),
                     });
+                    if let (Some(h), serde_json::Value::Object(r)) = (health.as_object_mut(), report) {
+                        h.extend(r);
+                    }
                     let r = api::device_config(&agent, &cfg, &health);
                     if let Ok(mut g) = remote.lock() {
                         match r {
@@ -388,6 +404,9 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let mut last_label = String::new();
     let mut last_color = [0u8; 3];
     let mut ticks: u64 = 0;
+    // Connected screens and the slideshow's screen, refreshed every 2 s (hot-plug, slideshow start/end).
+    let mut screen_list: Vec<Screen> = displays::list().iter().map(|d| d.screen()).collect();
+    let mut slideshow: Option<String> = None;
 
     unsafe {
         SetTimer(None, 0, 200, None);
@@ -479,14 +498,65 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             }
         }
 
+        // --- screens: hot-plug and slideshow ---
+        if ticks % 10 == 0 {
+            let now: Vec<Screen> = displays::list().iter().map(|d| d.screen()).collect();
+            if now != screen_list {
+                tracing::info!("screens changed: {:?}", now.iter().map(Screen::label).collect::<Vec<_>>());
+                screen_list = now;
+                rebuild_targets(cfg.as_ref(), &mut share_items, &mut window_items);
+            }
+            slideshow = if !always_on && follow_item.is_checked() { displays::slideshow_screen() } else { None };
+        }
+
         // --- what should stream ---
+        // Screens are resolved by stable id: a chosen screen that is not connected falls back to the primary until
+        // it is back; a presenter's screen follows a slideshow to another screen while it runs.
+        let mut resolved: Option<screens::Resolved> = None;
         let wanted: Option<Target> = match (&cfg, always_on) {
             (None, _) => None,
             (Some(_), _) if applying.is_some() => None,
-            (Some(c), true) => (!paused.load(Ordering::Relaxed))
-                .then(|| Target::Display { number: c.display, use_region: c.region.is_some() }),
-            (Some(_), false) => share.clone(),
+            (Some(c), true) => {
+                if paused.load(Ordering::Relaxed) {
+                    None
+                } else {
+                    let admin = device.as_ref().and_then(|d| d.screen.as_deref()).filter(|s| !s.is_empty());
+                    resolved = screens::resolve(&screens::choice(admin, None, c.display), &screen_list);
+                    resolved.as_ref().map(|r| Target::Display {
+                        id: r.screen.id.clone(),
+                        name: r.screen.name.clone(),
+                        // The region is in the configured display's pixels: only there.
+                        use_region: c.region.is_some() && admin.is_none() && !r.fallback,
+                    })
+                }
+            }
+            (Some(_), false) => match &share {
+                Some(Target::Display { id, use_region, .. }) => {
+                    let choice = Choice::Id(id.clone());
+                    resolved = if *use_region {
+                        screens::resolve(&choice, &screen_list)
+                    } else {
+                        screens::resolve_following(&choice, &screen_list, slideshow.as_deref())
+                    };
+                    resolved.as_ref().map(|r| Target::Display {
+                        id: r.screen.id.clone(),
+                        name: r.screen.name.clone(),
+                        use_region: *use_region && !r.fallback && !r.following,
+                    })
+                }
+                other => other.clone(),
+            },
         };
+        if ticks % 10 == 0 {
+            if let Ok(mut g) = screen_report.lock() {
+                *g = serde_json::json!({
+                    "screens": screen_list,
+                    "screen": resolved.as_ref().map(|r| r.screen.id.clone()),
+                    "screenFallback": resolved.as_ref().is_some_and(|r| r.fallback),
+                    "following": resolved.as_ref().is_some_and(|r| r.following),
+                });
+            }
+        }
         if stream.as_ref().map(|s| &s.target) != wanted.as_ref() {
             stop_stream(stream.take());
             qr = None;
@@ -502,6 +572,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         // --- menu state ---
         share_sub.set_enabled(!always_on && cfg.is_some());
         window_sub.set_enabled(!always_on && cfg.is_some());
+        follow_item.set_enabled(!always_on);
         stop_item.set_enabled(!always_on && share.is_some());
         pause_item.set_enabled(always_on);
         copy_item.set_enabled(device.is_some());
@@ -569,6 +640,11 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             (_, None, _) => "Not sharing".to_string(),
             (_, Some(_), Status::Streaming) => format!("LIVE · {viewers} watching"),
             (_, Some(_), s) => s.label(),
+        };
+        let label = match &resolved {
+            Some(r) if r.fallback => format!("{label} · chosen screen not connected, sharing {}", r.screen.name),
+            Some(r) if r.following => format!("{label} · following the slideshow on {}", r.screen.name),
+            _ => label,
         };
         if label != last_label {
             status_item.set_text(&label);

@@ -58,6 +58,23 @@ const heartbeatSchema = z
     encoder: z.string().max(120).nullable(),
     display: z.string().max(60).nullable(),
     droppedFrames: z.number().int().min(0).nullable(),
+    screens: z
+      .array(
+        z.object({
+          id: z.string().max(300),
+          name: z.string().max(120),
+          number: z.number().int().min(0).max(64),
+          x: z.number().int(),
+          y: z.number().int(),
+          width: z.number().int().min(0).max(32768),
+          height: z.number().int().min(0).max(32768),
+          primary: z.boolean(),
+        }),
+      )
+      .max(16),
+    screen: z.string().max(300).nullable(),
+    screenFallback: z.boolean(),
+    following: z.boolean(),
   })
   .partial();
 
@@ -290,6 +307,8 @@ export function viewerRoutes(deps: Deps) {
       // The QR (and pairing code) of the channel people watch this machine in.
       qr: qrInfo(cfg, target ?? m),
       now: Date.now(),
+      // Screen picked in the admin (stable id from the sender's screen list); null = the sender's config.
+      screen: m.screen_id,
       update: {
         channel: m.update_channel,
         hold: m.update_hold,

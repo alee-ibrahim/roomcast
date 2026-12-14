@@ -18,7 +18,11 @@ to the media address.
 
 ## Presenter mode (default)
 
-- **Share a screen** ▸ a display (or the `region` from the config), **Share a window** ▸ an open window.
+- **Share a screen** ▸ every connected screen by name and resolution ("DELL P2422H, primary (1920×1080)"),
+  or the `region` from the config; **Share a window** ▸ an open window. The lists follow screens being plugged in
+  or out.
+- **Follow slideshow** (on by default): while sharing a screen, a PowerPoint slideshow that starts on another screen
+  is shared instead, and the chosen screen again when it ends.
 - While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared screen.
   With **Show QR code on screen** the machine's QR and its full link (the pairing code is part of it) appear in a
   corner so people can scan it or type the link. Neither the pill nor the QR is part of the stream.
@@ -32,6 +36,15 @@ to the media address.
 Set in the admin (machine → Mode). The app shares `display` (and `region`, e.g. the 9:16 part of an LED wall) from
 boot, reconnects forever and needs nobody. **Pause** exists for maintenance only. Its code changes daily (server
 `PAIRING_ROTATE_AT`, default 04:00); phones already watching keep watching.
+
+## Several screens
+
+Screens are chosen by a stable id (the monitor's device path), not by Windows' numbering, so replugging or
+reordering monitors does not switch what is shared. The heartbeat reports every connected screen (name, size,
+position, primary) and the admin shows them: for an always-on machine pick its **Screen** on the machine page (it
+wins over `display` in the config). If the chosen screen is not connected the primary is shared and the tray and
+the admin say so; the chosen screen is shared again as soon as it is back. Each screen is captured at its native
+size and the layers are scaled from that, so screens with different resolutions and scaling (DPI) work side by side.
 
 ## Locked screen and capture recovery
 

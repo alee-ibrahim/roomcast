@@ -72,6 +72,7 @@ export function adminRoutes(deps: Deps) {
       // null = server default; effective = what the sender gets (null fields: that rule is off)
       updateIdleMinutes: m.update_idle_minutes,
       updateWindow: m.update_window,
+      screenId: m.screen_id,
       updateWhen: updateWhen(updateDefaults, m),
       updateDefaults,
       stats: m.stats,
@@ -181,6 +182,8 @@ export function adminRoutes(deps: Deps) {
     // null = back to the server default; 0 / "off" = that rule off
     updateIdleMinutes: z.number().int().min(0).max(1440).nullable().optional(),
     updateWindow: z.union([z.literal("off"), z.string().regex(WINDOW_RE)]).nullable().optional(),
+    // Screen to share (always-on), a stable id from the sender's reported screens; null = the sender's config
+    screenId: z.string().min(1).max(300).nullable().optional(),
   });
 
   app.patch("/machines/:id", async (c) => {
@@ -204,7 +207,8 @@ export function adminRoutes(deps: Deps) {
                   update_hold = coalesce($9, update_hold),
                   update_pin = case when $10::boolean then $11 else update_pin end,
                   update_idle_minutes = case when $12::boolean then $13::integer else update_idle_minutes end,
-                  update_window = case when $14::boolean then $15 else update_window end
+                  update_window = case when $14::boolean then $15 else update_window end,
+                  screen_id = case when $16::boolean then $17 else screen_id end
             where id = $1 returning *`,
           [
             id,
@@ -222,6 +226,8 @@ export function adminRoutes(deps: Deps) {
             b.updateIdleMinutes ?? null,
             b.updateWindow !== undefined,
             b.updateWindow ?? null,
+            b.screenId !== undefined,
+            b.screenId ?? null,
           ],
         )
       ).rows[0];

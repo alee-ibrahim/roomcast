@@ -85,8 +85,8 @@ impl Shared {
 /// What to capture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// Windows display number (0 = primary); with `region` from the config if `use_region`
-    Display { number: u32, use_region: bool },
+    /// A screen by stable id (see `screens`), `name` for labels; with `region` from the config if `use_region`
+    Display { id: String, name: String, use_region: bool },
     /// A top-level window (HWND as isize)
     Window { hwnd: isize, title: String },
 }
@@ -94,9 +94,8 @@ pub enum Target {
 impl Target {
     pub fn label(&self) -> String {
         match self {
-            Target::Display { number: 0, use_region: false } => "Primary display".into(),
-            Target::Display { number, use_region: false } => format!("Display {number}"),
-            Target::Display { number, use_region: true } => format!("Region of display {number}"),
+            Target::Display { name, use_region: false, .. } => name.clone(),
+            Target::Display { name, use_region: true, .. } => format!("Region of {name}"),
             Target::Window { title, .. } => format!("Window: {}", title.chars().take(40).collect::<String>()),
         }
     }
@@ -224,8 +223,8 @@ fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shar
             signal.cv.notify_all();
         };
         match target {
-            Target::Display { number, .. } => {
-                let mon = displays::find(*number).ok_or_else(|| anyhow!("display {number} not found"))?;
+            Target::Display { id, name, .. } => {
+                let mon = displays::find_id(id).ok_or_else(|| anyhow!("{name} is not connected"))?;
                 Capture::start(&gpu, mon.handle, cfg.fps, on_frame).context("screen capture")?
             }
             Target::Window { hwnd, .. } => {
