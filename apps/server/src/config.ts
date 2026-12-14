@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import { z } from "zod";
 
 const list = (v: string | undefined) =>
@@ -44,6 +45,26 @@ const schema = z.object({
   UPDATE_IDLE_MINUTES: z.coerce.number().int().min(0).max(1440).default(10),
   /** ...or inside this nightly window, machine local time ("HH:MM-HH:MM", or "off"). */
   UPDATE_WINDOW: z.string().regex(/^(off|([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-4]):[0-5][0-9])$/).default("03:00-05:00"),
+  /**
+   * TURN for viewers off the venue network (phones on mobile data): none (default), cloudflare (short-lived
+   * credentials from a Cloudflare Realtime TURN key) or static (TURN_URLS + TURN_USERNAME/TURN_CREDENTIAL).
+   */
+  TURN_PROVIDER: z.enum(["none", "cloudflare", "static"]).default("none"),
+  CLOUDFLARE_TURN_KEY_ID: z.string().optional(),
+  CLOUDFLARE_TURN_KEY_API_TOKEN: z.string().optional(),
+  /** Lifetime of minted TURN credentials; a viewer gets fresh ones on every (re)join. */
+  TURN_TTL_SECONDS: z.coerce.number().int().min(600).max(7 * 86400).default(86400),
+  TURN_URLS: z.string().optional(),
+  TURN_USERNAME: z.string().optional(),
+  TURN_CREDENTIAL: z.string().optional(),
+  /**
+   * Public IPv4 address(es) the media server's traffic leaves from, when LiveKit advertises only a private address
+   * and viewers off the LAN come in through TURN (docs/deploy.md). Comma list; `auto` = look it up over STUN.
+   */
+  MEDIA_NAT_IPS: z.string().optional(),
+  STUN_SERVER: z.string().default("stun.cloudflare.com:3478"),
+  /** Viewer joins per client address per minute. Behind a tunnel a whole venue can share one address. */
+  JOIN_RATE_LIMIT: z.coerce.number().int().min(1).default(60),
   /** Trust X-Forwarded-For (behind a reverse proxy / tunnel). */
   TRUST_PROXY: z.stringbool().default(true),
   /** Fake relay state (no LiveKit) for demos and UI screenshots. */
@@ -59,10 +80,20 @@ export type Config = z.infer<typeof schema> & {
   oidc: boolean;
   secureCookies: boolean;
   pairing: boolean;
+  turnUrls: string[];
+  mediaNatIps: string[];
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = schema.parse(env);
+  if (parsed.TURN_PROVIDER === "cloudflare" && !(parsed.CLOUDFLARE_TURN_KEY_ID && parsed.CLOUDFLARE_TURN_KEY_API_TOKEN)) {
+    throw new Error("TURN_PROVIDER=cloudflare needs CLOUDFLARE_TURN_KEY_ID and CLOUDFLARE_TURN_KEY_API_TOKEN");
+  }
+  const turnUrls = list(parsed.TURN_URLS);
+  if (parsed.TURN_PROVIDER === "static" && !turnUrls.length) throw new Error("TURN_PROVIDER=static needs TURN_URLS");
+  const mediaNatIps = list(parsed.MEDIA_NAT_IPS);
+  const badNat = mediaNatIps.filter((s) => s !== "auto" && !isIPv4(s));
+  if (badNat.length) throw new Error(`MEDIA_NAT_IPS: not an IPv4 address: ${badNat.join(", ")}`);
   const publicUrl = parsed.PUBLIC_URL.replace(/\/+$/, "");
   return {
     ...parsed,
@@ -74,5 +105,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidc: Boolean(parsed.OIDC_ISSUER && parsed.OIDC_CLIENT_ID),
     secureCookies: parsed.PUBLIC_URL.startsWith("https://"),
     pairing: parsed.ACCESS_MODE === "pairing",
+    turnUrls,
+    mediaNatIps,
   };
 }

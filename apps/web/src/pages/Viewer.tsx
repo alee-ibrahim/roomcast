@@ -9,7 +9,7 @@ import { STRIP, latencyFrom, readStrip } from "@/lib/barcode";
 import { syncClock } from "@/lib/clock";
 import { kbps, ms, pct } from "@/lib/format";
 import { useViewerFullscreen } from "@/lib/fullscreen";
-import { type PlayerStats, RoomPlayer, StatsSampler } from "@/lib/player";
+import { type PlayerStats, RoomPlayer, StatsSampler, type ViewerIce } from "@/lib/player";
 import { useZoomPan } from "@/lib/zoom";
 
 interface ChannelState {
@@ -28,6 +28,7 @@ interface JoinInfo extends ChannelState {
   viewerId: string;
   livekitUrl: string;
   token: string;
+  ice?: ViewerIce | null;
 }
 
 type Phase = "loading" | "error" | "pair" | "waiting" | "connecting" | "playing";
@@ -207,7 +208,7 @@ export function ViewerPage() {
         const old = player.current;
         player.current = p;
         old?.disconnect().catch(() => undefined);
-        await p.connect(j.livekitUrl, j.token);
+        await p.connect(j.livekitUrl, j.token, j.ice);
         if (j.identity) p.show(j.identity);
       } catch (e) {
         if (stopped) return;
@@ -328,6 +329,7 @@ export function ViewerPage() {
             viewerId: info?.viewerId ?? viewerId(),
             latencyMs: med,
             rttMs: st.rttMs,
+            route: st.route,
             jitterMs: st.jitterMs,
             lossPct: st.lossPct,
             fps: st.fps,
@@ -544,6 +546,7 @@ export function ViewerPage() {
             <Row k="video" v={stats?.width ? `${stats.width}×${stats.height} ${stats.codec ?? ""}` : "–"} />
             <Row k="fps" v={stats?.fps?.toFixed(0) ?? "–"} />
             <Row k="bitrate" v={kbps(stats?.kbps)} />
+            <Row k="route" v={stats?.route ?? "–"} />
             <Row k="rtt" v={ms(stats?.rttMs)} />
             <Row k="jitter" v={ms(stats?.jitterMs)} />
             <Row k="jitter buffer" v={ms(stats?.jitterBufferMs)} />

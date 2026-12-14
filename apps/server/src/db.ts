@@ -124,6 +124,8 @@ export interface ViewerSessionRow {
 export interface ViewerStats {
   latencyMs?: number | null;
   rttMs?: number | null;
+  /** direct (LAN) or relay (TURN) */
+  route?: "direct" | "relay" | null;
   jitterMs?: number | null;
   lossPct?: number | null;
   fps?: number | null;

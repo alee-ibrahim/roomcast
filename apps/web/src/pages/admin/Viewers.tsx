@@ -61,7 +61,8 @@ export function ViewersPage() {
                       {deviceKind(v.userAgent)} · <span className="font-normal">{v.channelName}</span>
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {layerLabel(v.stats.layer)} · latency {ms(v.stats.latencyMs)} · loss {pct(v.stats.lossPct)} · {kbps(v.stats.kbps)}
+                      {layerLabel(v.stats.layer)}
+                      {v.stats.route === "relay" ? " · via TURN" : ""} · latency {ms(v.stats.latencyMs)} · loss {pct(v.stats.lossPct)} · {kbps(v.stats.kbps)}
                     </p>
                     <p className="text-xs text-muted-foreground">Watching since {timeAgo(v.firstSeenAt)}</p>
                   </div>
