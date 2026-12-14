@@ -6,7 +6,8 @@ routes `/lk/*` to LiveKit's WebSocket signalling). `ROOMCAST_MODE` picks default
 ## Local mode (default): a server on the venue LAN
 
 Phones on the venue Wi-Fi and the room machines talk to a small box on the LAN. No internet, no port forwarding,
-no access gate: anyone on the venue network who opens a machine's link watches it. One central server serves all rooms; see PLAN.md §5 for sizing and a standby box.
+phones pair with the channel's code (in the QR, on the screen) once and keep watching until disconnected; see
+"Access" below. One central server serves all rooms; see PLAN.md §5 for sizing and a standby box.
 
 > **LiveKit needs real UDP.** Run the stack on a **Linux** host (bare metal or a VM with a bridged NIC). Do not run
 > the LiveKit container behind **Docker Desktop** port forwarding on Windows or macOS: Docker Desktop relays UDP
@@ -44,8 +45,16 @@ no access gate: anyone on the venue network who opens a machine's link watches i
 ## Cloud mode: a public VPS
 
 `ROOMCAST_MODE=cloud`, `MEDIA_HOST=<public IP>`, `DOMAIN` pointing at the VPS, `CADDY_TLS` empty (automatic
-certificates). Open TCP 80/443, **UDP 7882** and **TCP 7881**. Rolling QR codes are on: a scan keeps working while
-the channel is in use and ends `CHANNEL_IDLE_EXPIRY_HOURS` (default 12) after it last showed a live picture.
+certificates). Open TCP 80/443, **UDP 7882** and **TCP 7881**.
+
+## Access
+
+`ACCESS_MODE=pairing` (default): each channel has a 6-character code shown under its QR (tray overlay, entrance
+display, admin). Scanning the QR pairs the phone; or open the link and type the code. A paired phone keeps watching,
+with no time limit, until it is disconnected. A presenter gets a new code each time it starts sharing (the previous
+audience is disconnected); always-on machines get one daily at `PAIRING_ROTATE_AT` (default `04:00`, server local
+time: set `TZ` on the app container), and viewers who are in keep watching. The tray menu and the admin have
+"Disconnect all viewers" and "Disconnect all & new code". `ACCESS_MODE=off`: anyone who can reach the server watches.
 
 Very restrictive networks: enable LiveKit's embedded TURN in `deploy/livekit.yaml` (`turn:` section; TLS 5349 or
 443 on a second IP, UDP 3478).

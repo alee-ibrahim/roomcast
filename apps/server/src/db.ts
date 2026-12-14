@@ -75,11 +75,11 @@ export interface MachineRow {
   last_seen_at: Date | null;
   last_ip: string | null;
   revoked_at: Date | null;
-  qr_secret: Buffer;
   epoch: number;
   display_key_hash: string | null;
   overlay_enabled: boolean;
-  last_active_at: Date | null;
+  pairing_code: string | null;
+  pairing_rotated_at: Date | null;
   version: string | null;
   update_channel: "stable" | "beta";
   update_hold: boolean;

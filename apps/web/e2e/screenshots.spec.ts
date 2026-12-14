@@ -65,6 +65,19 @@ for (const w of WIDTHS) {
     await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
     await shot(page, "07-machine-detail-pc", w);
+    // Disconnect actions (confirm dialogs; cancelled so the seeded codes stay valid for the viewer shots).
+    await page.getByRole("button", { name: "Disconnect all viewers" }).click();
+    await page.getByRole("alertdialog").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/07b-machine-disconnect-all-${w}.png` });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("alertdialog").waitFor({ state: "hidden", timeout: 20_000 });
+    await page.getByRole("button", { name: "Disconnect + new code" }).click();
+    await page.getByRole("alertdialog").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/07c-machine-disconnect-new-code-${w}.png` });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("alertdialog").waitFor({ state: "hidden", timeout: 20_000 });
 
     await page.goto("/admin/machines");
     await page.getByRole("link", { name: "Main Hall laptop" }).first().click();
@@ -87,13 +100,17 @@ for (const w of WIDTHS) {
     const p = await ctx.newPage();
     await p.goto("/");
     await shot(p, "11-home", w);
-    await p.goto("/s/k7m2?e=expired");
-    await p.getByText("This QR code has expired").waitFor({ timeout: 20_000 });
-    await shot(p, "12-viewer-expired", w);
-    await p.goto("/s/w9rd");
+    // Pairing (seeded codes, see seed-demo.ts): no session -> code form; a wrong QR code -> form with the error.
+    await p.goto("/s/k7m2");
+    await p.getByText("Enter the code on the screen").waitFor({ timeout: 20_000 });
+    await shot(p, "12-viewer-code-entry", w);
+    await p.goto("/s/k7m2?c=AAAAAA");
+    await p.getByText("That code is not right").waitFor({ timeout: 20_000 });
+    await shot(p, "12b-viewer-wrong-code", w);
+    await p.goto("/s/w9rd?c=W9RD2F");
     await p.waitForTimeout(1500);
     await shot(p, "13-viewer-waiting", w);
-    await p.goto("/s/hall-pc?diag=1");
+    await p.goto("/s/hall-pc?c=7KPH3D&diag=1");
     await p.waitForTimeout(1500);
     await shot(p, "14-viewer-connecting-diagnostics", w);
     // Zoomed in (wheel here; pinch on phones) with the reset pill, then full screen (rotated on upright phones).

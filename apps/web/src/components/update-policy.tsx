@@ -69,14 +69,14 @@ export function UpdateWhenSelects({ device }: { device: Machine }) {
   const disabled = m.isPending || Boolean(device.revokedAt);
   return (
     <>
-      <div className="flex items-center justify-between gap-3 py-1.5 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5 text-sm">
         <span className="text-muted-foreground">Update when unwatched</span>
         <NativeSelect
           aria-label={`Update ${device.name} after minutes without viewers`}
           value={idle === null ? "default" : String(idle)}
           disabled={disabled}
           onChange={(e) => m.mutate({ updateIdleMinutes: e.target.value === "default" ? null : Number(e.target.value) })}
-          className="w-44"
+          className="ml-auto w-52 shrink-0"
           size="sm"
         >
           <NativeSelectOption value="default">Default ({idleText(d.idleMinutes || null)})</NativeSelectOption>
@@ -88,14 +88,14 @@ export function UpdateWhenSelects({ device }: { device: Machine }) {
           <NativeSelectOption value="0">Never</NativeSelectOption>
         </NativeSelect>
       </div>
-      <div className="flex items-center justify-between gap-3 py-1.5 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5 text-sm">
         <span className="text-muted-foreground">Nightly update window</span>
         <NativeSelect
           aria-label={`Nightly update window for ${device.name}`}
           value={win ?? "default"}
           disabled={disabled}
           onChange={(e) => m.mutate({ updateWindow: e.target.value === "default" ? null : e.target.value })}
-          className="w-44"
+          className="ml-auto w-52 shrink-0"
           size="sm"
         >
           <NativeSelectOption value="default">Default ({windowText(d.window === "off" ? null : d.window)})</NativeSelectOption>

@@ -3,6 +3,7 @@ import { RoomEvent } from "livekit-client";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { Badge } from "@/components/ui/badge";
+import { PairForm, type PairResult, pair } from "@/components/pair-form";
 import { Button } from "@/components/ui/button";
 import { STRIP, latencyFrom, readStrip } from "@/lib/barcode";
 import { syncClock } from "@/lib/clock";
@@ -27,12 +28,9 @@ interface JoinInfo extends ChannelState {
   token: string;
 }
 
-type Phase = "loading" | "error" | "waiting" | "connecting" | "playing";
+type Phase = "loading" | "error" | "pair" | "waiting" | "connecting" | "playing";
 
 const ERRORS: Record<string, { title: string; body: string }> = {
-  expired: { title: "This QR code has expired", body: "Scan the QR code on the screen again." },
-  no_session: { title: "Scan the QR code on the screen", body: "This stream is only for people in the room." },
-  ended: { title: "Scan the QR code again", body: "This screen has not been shared for a while." },
   not_found: { title: "Link not found", body: "Check the QR code or the link and try again." },
   unknown: { title: "Link not found", body: "Check the QR code or the link and try again." },
 };
@@ -107,6 +105,9 @@ export function ViewerPage() {
   const taps = useRef<number[]>([]);
   const joinedRoom = useRef<string | null>(null);
   const [rejoin, setRejoin] = useState(0);
+  // Pairing: the code from a QR scan (?c=) is tried once; a wrong one shows up in the code form.
+  const qrTried = useRef(false);
+  const [pairError, setPairError] = useState<PairResult | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [landscape, setLandscape] = useState(true);
@@ -145,6 +146,16 @@ export function ViewerPage() {
     const run = async () => {
       if (stopped) return;
       try {
+        const qrCode = params.get("c");
+        if (qrCode && !qrTried.current) {
+          qrTried.current = true;
+          const r = await pair(slug, qrCode);
+          if (r !== "ok") setPairError(r);
+          // Keep the code out of the address bar (and out of links people copy).
+          const url = new URL(location.href);
+          url.searchParams.delete("c");
+          history.replaceState(history.state, "", url.pathname + url.search);
+        }
         const j = await join(slug);
         if (stopped) return;
         setInfo(j);
@@ -170,7 +181,12 @@ export function ViewerPage() {
         if (j.identity) p.show(j.identity);
       } catch (e) {
         if (stopped) return;
-        if (e instanceof JoinError && ["no_session", "ended", "not_found", "expired"].includes(e.code)) {
+        if (e instanceof JoinError && (e.code === "no_session" || e.code === "ended")) {
+          setError(e.code);
+          setPhase("pair");
+          return;
+        }
+        if (e instanceof JoinError && e.code === "not_found") {
           setError(e.code);
           setPhase("error");
           return;
@@ -199,7 +215,7 @@ export function ViewerPage() {
       return;
     }
     if (live.identity) player.current?.show(live.identity);
-    if (!online && phase !== "error") setPhase("waiting");
+    if (!online && phase !== "error" && phase !== "pair") setPhase("waiting");
     if (online && phase === "waiting") setPhase("connecting");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info, live, online]);
@@ -217,7 +233,7 @@ export function ViewerPage() {
       es.close();
       void player.current?.disconnect();
       setError("ended");
-      setPhase("error");
+      setPhase("pair");
     });
     return () => es.close();
   }, [info, slug]);
@@ -351,8 +367,8 @@ export function ViewerPage() {
     }
   };
 
-  const err = ERRORS[error] ?? ERRORS.no_session!;
-  const showMessage = phase === "error";
+  const err = ERRORS[error] ?? ERRORS.unknown!;
+  const showMessage = phase === "error" || phase === "pair";
 
   return (
     <div ref={root} className="dark fixed inset-0 overflow-hidden bg-black text-foreground select-none" onClick={onTap}>
@@ -436,7 +452,24 @@ export function ViewerPage() {
           </div>
         )}
 
-        {showMessage && (
+        {phase === "pair" && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+            <PairForm
+              key={error}
+              channel={slug}
+              ended={error === "ended"}
+              initialError={pairError}
+              onPaired={() => {
+                setPairError(null);
+                setError("");
+                setPhase("loading");
+                setRejoin((n) => n + 1);
+              }}
+            />
+          </div>
+        )}
+
+        {phase === "error" && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <QrCodeIcon className="size-10 text-white/60" />
             <h1 className="text-lg font-semibold text-white">{err.title}</h1>

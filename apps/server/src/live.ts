@@ -128,15 +128,12 @@ export class LiveState extends EventEmitter {
         this.#relayOk = false;
       }
       const next = computeChannels(machines, presence);
-      const active: string[] = [];
       for (const m of machines) {
         const c = next.get(m.code)!;
-        if (c.online) active.push(m.id);
         const prev = this.#channels.get(m.code);
         if (!prev || key(prev) !== key(c)) this.emit(`ch:${m.code}`, c);
       }
       this.#channels = next;
-      if (active.length) await this.db.query("update machines set last_active_at = now() where id = any($1::uuid[])", [active]);
     } finally {
       this.#running = false;
     }

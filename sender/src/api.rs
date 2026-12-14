@@ -31,13 +31,13 @@ pub struct ChannelRef {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct QrInfo {
-    /// What the QR encodes (the rolling join link in cloud mode)
+    /// What the QR encodes: the link, with `?c=<code>` in pairing mode (a scan pairs the phone at once)
     pub url: String,
     /// The permanent link to tell people
     pub link: String,
-    pub rotating: bool,
-    #[serde(rename = "expiresIn")]
-    pub expires_in: Option<u64>,
+    /// Pairing code people enter on the link (None when the server has access control off)
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -101,6 +101,19 @@ pub fn device_config(agent: &ureq::Agent, cfg: &Config, health: &serde_json::Val
         .send_json(health)
         .with_context(|| format!("POST {url}"))?;
     res.body_mut().read_json::<DeviceConfig>().context("device config")
+}
+
+/// Tray actions on the server: "session" (a presenter starts a new share session: new code, previous audience
+/// disconnected) and "disconnect" (all viewers, optionally with a new code).
+pub fn device_action(agent: &ureq::Agent, cfg: &Config, action: &str, body: &serde_json::Value) -> Result<()> {
+    let url = format!("{}/api/device/{action}", cfg.server());
+    agent
+        .post(&url)
+        .header("authorization", &format!("Bearer {}", cfg.device_token))
+        .header("x-roomcast-sender-version", VERSION)
+        .send_json(body)
+        .with_context(|| format!("POST {url}"))?;
+    Ok(())
 }
 
 pub fn now_ms() -> i64 {

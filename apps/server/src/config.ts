@@ -31,14 +31,15 @@ const schema = z.object({
   OIDC_ADMIN_EMAILS: z.string().optional(),
   OIDC_ADMIN_GROUPS: z.string().optional(),
   OIDC_GROUPS_CLAIM: z.string().default("groups"),
-  /** local (venue LAN server, the default) or cloud (public VPS). Only changes defaults. */
+  /** local (venue LAN server, the default) or cloud (public VPS). Informational (shown in the admin). */
   ROOMCAST_MODE: z.enum(["local", "cloud"]).default("local"),
-  /** Rolling (time-window HMAC) QR codes. Default: off in local mode, on in cloud mode. */
-  QR_ROTATION: z.stringbool().optional(),
-  /** Cloud mode with rolling QR: a viewer's access lasts while the room is in use and ends only after the room
-   *  has shown nothing live for this many hours. */
-  CHANNEL_IDLE_EXPIRY_HOURS: z.coerce.number().positive().default(12),
-  QR_WINDOW_SECONDS: z.coerce.number().int().min(10).max(300).default(30),
+  /**
+   * Who may watch. pairing (default): a 6-character code per channel (in the QR, on the screen); a viewer enters it
+   * once and keeps watching until disconnected. off: anyone who can reach the server.
+   */
+  ACCESS_MODE: z.enum(["off", "pairing"]).default("pairing"),
+  /** Always-on machines get a new pairing code daily at this time (server local time, "HH:MM"), or "off". */
+  PAIRING_ROTATE_AT: z.string().regex(/^(off|([01][0-9]|2[0-3]):[0-5][0-9])$/).default("04:00"),
   /** Always-on machines apply a staged sender update after this many minutes without viewers (0 = never). */
   UPDATE_IDLE_MINUTES: z.coerce.number().int().min(0).max(1440).default(10),
   /** ...or inside this nightly window, machine local time ("HH:MM-HH:MM", or "off"). */
@@ -57,7 +58,7 @@ export type Config = z.infer<typeof schema> & {
   localLogin: boolean;
   oidc: boolean;
   secureCookies: boolean;
-  qrRotation: boolean;
+  pairing: boolean;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -72,6 +73,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     localLogin: Boolean(parsed.ADMIN_EMAIL && parsed.ADMIN_PASSWORD),
     oidc: Boolean(parsed.OIDC_ISSUER && parsed.OIDC_CLIENT_ID),
     secureCookies: parsed.PUBLIC_URL.startsWith("https://"),
-    qrRotation: parsed.QR_ROTATION ?? parsed.ROOMCAST_MODE === "cloud",
+    pairing: parsed.ACCESS_MODE === "pairing",
   };
 }

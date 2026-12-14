@@ -60,6 +60,16 @@ fn stop_stream(stream: Option<Stream>) {
     }
 }
 
+/// Runs a tray action on the server in the background (the tray never waits on the network); the next heartbeat
+/// brings the new code / viewer count.
+fn server_action(cfg: Config, action: &'static str, body: serde_json::Value) {
+    let _ = std::thread::Builder::new().name(format!("action-{action}")).spawn(move || {
+        if let Err(e) = api::device_action(&api::agent(), &cfg, action, &body) {
+            tracing::warn!("{action} failed: {e:#}");
+        }
+    });
+}
+
 /// Last mode the server gave us, so an always-on machine starts sharing at boot before the first heartbeat.
 fn cached_mode() -> String {
     std::fs::read_to_string(config::dir().join("mode"))
@@ -158,6 +168,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let window_sub = Submenu::new("Share a window", true);
     let stop_item = MenuItem::new("Stop sharing", false, None);
     let copy_item = MenuItem::new("Copy link", false, None);
+    let disconnect_item = MenuItem::new("Disconnect all viewers", false, None);
+    let disconnect_code_item = MenuItem::new("Disconnect all && new code", false, None);
     let qr_item = CheckMenuItem::new("Show QR code on screen", true, cfg.as_ref().is_none_or(|c| c.qr_overlay), None);
     let pattern_item = CheckMenuItem::new("Measurement pattern (latency test)", true, false, None);
     let pause_item = CheckMenuItem::new("Pause (always-on)", false, false, None);
@@ -176,6 +188,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         &stop_item,
         &PredefinedMenuItem::separator(),
         &copy_item,
+        &disconnect_item,
+        &disconnect_code_item,
         &qr_item,
         &pattern_item,
         &pause_item,
@@ -424,6 +438,16 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                         Err(e) => tracing::warn!("copy failed: {e:#}"),
                     }
                 }
+            } else if id == *disconnect_item.id() || id == *disconnect_code_item.id() {
+                let new_code = id == *disconnect_code_item.id();
+                if let Some(c) = cfg.clone() {
+                    status_item.set_text(if new_code {
+                        "Disconnecting viewers, new code…"
+                    } else {
+                        "Disconnecting viewers…"
+                    });
+                    server_action(c, "disconnect", serde_json::json!({ "newCode": new_code }));
+                }
             } else if id == *reload_item.id() {
                 match try_enroll(&cfg_path) {
                     Ok(Some(c)) => {
@@ -444,6 +468,13 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             } else if let Some((_, t)) =
                 share_items.iter().chain(window_items.iter()).find(|(item, _)| *item.id() == id)
             {
+                // A presenter starting to share (not switching what it shares) starts a new session: the server
+                // gives the channel a new pairing code and disconnects the previous audience.
+                if share.is_none() && !always_on {
+                    if let Some(c) = cfg.clone() {
+                        server_action(c, "session", serde_json::json!({}));
+                    }
+                }
                 share = Some(t.clone());
             }
         }
@@ -474,6 +505,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         stop_item.set_enabled(!always_on && share.is_some());
         pause_item.set_enabled(always_on);
         copy_item.set_enabled(device.is_some());
+        disconnect_item.set_enabled(device.is_some());
+        disconnect_code_item.set_enabled(device.as_ref().is_some_and(|d| d.qr.code.is_some()));
         if stream.is_none() && ticks % 50 == 0 {
             rebuild_targets(cfg.as_ref(), &mut share_items, &mut window_items);
         }
@@ -490,12 +523,17 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 overlay_area = area;
             }
             if let Some(area) = area {
-                const CAPTION: &str = "Scan to watch on your phone";
                 match (qr_item.is_checked() && device.as_ref().is_some_and(|d| d.overlay), &device) {
-                    (true, Some(d)) => match qr.as_mut() {
-                        Some(o) => o.update(&d.qr.url, CAPTION),
-                        None => qr = QrOverlay::show(area, c.qr_corner, c.qr_size_percent, &d.qr.url, CAPTION),
-                    },
+                    (true, Some(d)) => {
+                        let caption = match &d.qr.code {
+                            Some(code) => format!("Code {code}"),
+                            None => "Scan to watch on your phone".to_string(),
+                        };
+                        match qr.as_mut() {
+                            Some(o) => o.update(&d.qr.url, &caption),
+                            None => qr = QrOverlay::show(area, c.qr_corner, c.qr_size_percent, &d.qr.url, &caption),
+                        }
+                    }
                     (false, _) => qr = None,
                     _ => {}
                 }

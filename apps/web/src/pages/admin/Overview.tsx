@@ -56,7 +56,7 @@ export function OverviewPage() {
               label="Server"
               value={ov.data.mode === "local" ? "Local" : "Cloud"}
               icon={ServerIcon}
-              hint={ov.data.qrRotation ? "Rolling QR codes" : "Permanent links"}
+              hint={ov.data.accessMode === "pairing" ? "Pairing codes" : "Open links"}
             />
           </>
         ) : (
