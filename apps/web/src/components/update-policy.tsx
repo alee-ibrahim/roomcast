@@ -48,7 +48,7 @@ const windowText = (w: string | null) => (w ? w.replace("-", "–") : "off");
 const idleText = (n: number | null) => (n ? `${n} min` : "off");
 
 /**
- * When an always-on machine applies a staged update: after N minutes without viewers, or inside a nightly window
+ * When a machine that is sharing applies a staged update: after N minutes without viewers, or inside a nightly window
  * (its local time), whichever comes first. "Default" follows the server's UPDATE_IDLE_MINUTES / UPDATE_WINDOW.
  */
 export function UpdateWhenSelects({ device }: { device: Machine }) {

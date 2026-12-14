@@ -4,7 +4,7 @@
 //! - The exe is verified with minisign (key compiled in, see update-pubkey.txt) and the signature's trusted
 //!   comment must be exactly "roomcast-sender <version>", so an old signed build cannot be passed off as new.
 //! - Policy (channel, hold, pin) comes from the server; versions that failed to start are never retried.
-//! - Applying (swap + restart + rollback) is done by the caller when the sender is not live; an always-on machine
+//! - Applying (swap + restart + rollback) is done by the caller when the sender is not live; a sharing machine
 //!   (always live) also applies after `idle_minutes` without viewers or inside the nightly `window`, see
 //!   [`may_apply_while_live`].
 
@@ -202,7 +202,7 @@ pub fn in_window(window: &str, now: u32) -> bool {
     if start <= end { (start..end).contains(&now) } else { now >= start || now < end }
 }
 
-/// An always-on machine is always live, so "only when not live" would mean never: it may apply a staged update
+/// A machine that shares all the time is always live, so "only when not live" would mean never: it may apply a staged update
 /// once nobody has watched for `idle_minutes`, or inside the nightly window, whichever comes first.
 pub fn may_apply_while_live(policy: &UpdatePolicy, unwatched_for: Option<Duration>, local_minute: u32) -> bool {
     let idle = match (policy.idle_minutes, unwatched_for) {

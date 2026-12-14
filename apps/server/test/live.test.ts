@@ -4,10 +4,9 @@ import { loadConfig } from "../src/config.ts";
 import { computeChannels } from "../src/live.ts";
 import { type LkRoomPresence, summarize } from "../src/livekit.ts";
 
-const machines = [
-  { id: "1", code: "hall-pc", publish_into_code: null, epoch: 1 },
-  { id: "2", code: "hall-laptop", publish_into_code: "hall-pc", epoch: 1 },
-  { id: "3", code: "k7m2", publish_into_code: null, epoch: 1 },
+const rooms = [
+  { id: "1", code: "hall", epoch: 1 },
+  { id: "3", code: "k7m2", epoch: 1 },
 ];
 
 const presence = (rooms: Record<string, { pubs: string[]; viewers?: Record<string, number> }>) =>
@@ -21,23 +20,22 @@ const presence = (rooms: Record<string, { pubs: string[]; viewers?: Record<strin
     ]),
   );
 
-describe("channels and takeover", () => {
-  it("shows the owner when nobody takes over", () => {
-    const ch = computeChannels(machines, presence({ "c-hall-pc": { pubs: ["hall-pc"], viewers: { "hall-pc": 40 } } }));
-    expect(ch.get("hall-pc")).toMatchObject({ source: "hall-pc", online: true, takeover: false, viewers: 40 });
-    expect(ch.get("hall-laptop")).toMatchObject({ source: null, online: false, room: "c-hall-pc" });
+describe("rooms", () => {
+  it("show the machine sharing into them", () => {
+    const ch = computeChannels(rooms, presence({ "c-hall": { pubs: ["hall-pc"], viewers: { hall: 40 } } }));
+    expect(ch.get("hall")).toMatchObject({ source: "hall-pc", online: true, sharing: ["hall-pc"], viewers: 40, room: "c-hall" });
+    expect(ch.get("k7m2")).toMatchObject({ source: null, online: false, room: "c-k7m2" });
   });
-  it("the laptop takes over the PC's channel while live; the PC resumes after", () => {
-    const both = computeChannels(machines, presence({ "c-hall-pc": { pubs: ["hall-pc", "hall-laptop"] } }));
-    expect(both.get("hall-pc")).toMatchObject({ source: "hall-laptop", takeover: true, room: "c-hall-pc" });
-    expect(both.get("hall-laptop")).toMatchObject({ source: "hall-laptop", room: "c-hall-pc" });
-    const pcOnly = computeChannels(machines, presence({ "c-hall-pc": { pubs: ["hall-pc"] } }));
-    expect(pcOnly.get("hall-pc")?.source).toBe("hall-pc");
+  it("the machine that started sharing last wins; the other comes back when it stops", () => {
+    const both = computeChannels(rooms, presence({ "c-hall": { pubs: ["hall-pc", "visiting-laptop"] } }));
+    expect(both.get("hall")).toMatchObject({ source: "visiting-laptop", sharing: ["visiting-laptop", "hall-pc"] });
+    const pcOnly = computeChannels(rooms, presence({ "c-hall": { pubs: ["hall-pc"] } }));
+    expect(pcOnly.get("hall")?.source).toBe("hall-pc");
   });
-  it("an ad-hoc channel is independent", () => {
-    const ch = computeChannels(machines, presence({ "c-k7m2": { pubs: ["k7m2"], viewers: { k7m2: 5 } } }));
-    expect(ch.get("k7m2")).toMatchObject({ source: "k7m2", viewers: 5 });
-    expect(ch.get("hall-pc")?.online).toBe(false);
+  it("rooms are independent", () => {
+    const ch = computeChannels(rooms, presence({ "c-k7m2": { pubs: ["laptop"], viewers: { k7m2: 5 } } }));
+    expect(ch.get("k7m2")).toMatchObject({ source: "laptop", viewers: 5 });
+    expect(ch.get("hall")?.online).toBe(false);
   });
 });
 
@@ -87,32 +85,15 @@ const machine = {
   id: "m",
   code: "k7m2",
   name: "x",
-  mode: "presenter" as const,
-  publish_into: null,
-  token_hash: "",
-  token_prefix: "",
-  created_at: new Date(0),
-  last_seen_at: null,
-  last_ip: null,
-  revoked_at: null,
-  epoch: 2,
-  display_key_hash: null,
-  overlay_enabled: true,
   pairing_code: "K7M2QX",
   pairing_rotated_at: null,
-  version: null,
-  update_channel: "stable" as const,
-  update_hold: false,
-  update_pin: null,
-  update_idle_minutes: null,
-  update_window: null,
-  screen_id: null,
-  stats: null,
-  stats_at: null,
+  epoch: 2,
+  display_key_hash: null,
+  created_at: new Date(0),
 };
 
 describe("viewer sessions last until disconnected", () => {
-  const s = { id: "s", machine_id: "m", epoch: 2, created_at: new Date(Date.now() - 300 * 86400_000), revoked_at: null, ip: null, user_agent: null, last_seen_at: null };
+  const s = { id: "s", room_id: "m", epoch: 2, created_at: new Date(Date.now() - 300 * 86400_000), revoked_at: null, ip: null, user_agent: null, last_seen_at: null };
   it("stay valid with no time limit, also after a new code (same epoch)", () => {
     expect(sessionValid(machine, s, 2)).toBe(true);
     expect(sessionValid({ ...machine, pairing_code: "ABCDEF" }, s, 2)).toBe(true);
@@ -120,7 +101,7 @@ describe("viewer sessions last until disconnected", () => {
   it("end when disconnected: revoked, or a new epoch", () => {
     expect(sessionValid(machine, { ...s, revoked_at: new Date() }, 2)).toBe(false);
     expect(sessionValid({ ...machine, epoch: 3 }, s, 2)).toBe(false);
-    expect(sessionValid(machine, { ...s, machine_id: "other" }, 2)).toBe(false);
+    expect(sessionValid(machine, { ...s, room_id: "other" }, 2)).toBe(false);
   });
 });
 

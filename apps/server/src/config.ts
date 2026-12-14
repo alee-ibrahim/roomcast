@@ -47,9 +47,9 @@ const schema = z.object({
    * once and keeps watching until disconnected. off: anyone who can reach the server.
    */
   ACCESS_MODE: z.enum(["off", "pairing"]).default("pairing"),
-  /** Always-on machines get a new pairing code daily at this time (server local time, "HH:MM"), or "off". */
+  /** Every room gets a new pairing code daily at this time (server local time, "HH:MM"), or "off". */
   PAIRING_ROTATE_AT: z.string().regex(/^(off|([01][0-9]|2[0-3]):[0-5][0-9])$/).default("04:00"),
-  /** Always-on machines apply a staged sender update after this many minutes without viewers (0 = never). */
+  /** A sharing machine applies a staged sender update after this many minutes without viewers (0 = never). */
   UPDATE_IDLE_MINUTES: z.coerce.number().int().min(0).max(1440).default(10),
   /** ...or inside this nightly window, machine local time ("HH:MM-HH:MM", or "off"). */
   UPDATE_WINDOW: z.string().regex(/^(off|([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-4]):[0-5][0-9])$/).default("03:00-05:00"),

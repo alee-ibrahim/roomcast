@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronsUpDownIcon,
+  DoorOpenIcon,
   LayoutDashboardIcon,
   LogOutIcon,
   MonitorUpIcon,
@@ -55,6 +56,7 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { to: "/admin", label: "Overview", icon: LayoutDashboardIcon },
+  { to: "/admin/rooms", label: "Rooms", icon: DoorOpenIcon },
   { to: "/admin/machines", label: "Machines", icon: MonitorUpIcon },
   { to: "/admin/viewers", label: "Viewers", icon: UsersIcon },
 ];

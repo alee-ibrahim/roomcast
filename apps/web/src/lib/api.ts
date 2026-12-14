@@ -30,7 +30,6 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   return body as T;
 }
 
-export type Mode = "presenter" | "auto";
 
 export interface SenderStats {
   status?: string;
@@ -73,17 +72,21 @@ export interface Machine {
   id: string;
   code: string;
   name: string;
-  mode: Mode;
-  publishInto: string | null;
-  publishIntoCode: string | null;
-  publishIntoName: string | null;
+  /** starts sharing by itself when Windows starts */
+  autoStart: boolean;
+  /** the room it belongs to (its link, QR, PIN) */
+  roomId: string | null;
+  roomCode: string | null;
+  roomName: string | null;
+  /** the room it shares into right now when that is not its own (tray "Share to") */
+  sharingRoomCode: string | null;
+  sharingRoomName: string | null;
   tokenPrefix: string;
   createdAt: string;
   lastSeenAt: string | null;
   lastIp: string | null;
   revokedAt: string | null;
   overlayEnabled: boolean;
-  hasDisplayKey: boolean;
   version: string | null;
   updateChannel: "stable" | "beta";
   updateHold: boolean;
@@ -91,17 +94,18 @@ export interface Machine {
   /** Per-machine override (null = server default; 0 / "off" = rule off) */
   updateIdleMinutes: number | null;
   updateWindow: string | null;
-  /** Screen an always-on machine shares (stable id from stats.screens); null = the sender's config */
+  /** Pinned screen (stable id from stats.screens): shared on Start and auto-start; null = the tray's choice */
   screenId: string | null;
   /** Effective rules the sender gets (null = rule off) */
   updateWhen: UpdateWhen;
   updateDefaults: { idleMinutes: number; window: string };
   stats: SenderStats | null;
   statsAt: string | null;
-  link: string;
+  link: string | null;
   live: boolean;
   watching: number;
-  channel: { source: string | null; online: boolean; takeover: boolean; viewers: number; layers: number };
+  /** what its own room shows */
+  channel: { source: string | null; online: boolean; viewers: number; layers: number };
 }
 
 export interface ViewerStats {
@@ -125,7 +129,7 @@ export interface ViewerStats {
 
 export interface Viewer {
   id: string;
-  machineId: string;
+  roomId: string;
   channelCode?: string;
   channelName?: string;
   sessionId: string | null;
@@ -136,23 +140,54 @@ export interface Viewer {
   stats: ViewerStats;
 }
 
+/** url = link = what the QR encodes (/s/<room>/<PIN> in pairing mode); base = /s/<room>; code = the PIN (null with
+ * access off) */
+export interface QrInfo {
+  url: string;
+  link: string;
+  base?: string;
+  code: string | null;
+}
+
+export interface ViewerSummary {
+  reporting: number;
+  latencyAvgMs: number | null;
+  latencyP95Ms: number | null;
+  rttAvgMs: number | null;
+  lossAvgPct: number | null;
+  kbpsAvg: number | null;
+  reconnects: number;
+  layers: Record<string, number>;
+}
+
 export interface MachineDetail extends Machine {
-  /** url = link = what the QR encodes and what people get (/s/<slug>/<code> in pairing mode); base = /s/<slug>;
-   * code = the pairing code, null with access off */
-  /** base: the link without the PIN (/s/<slug>); code: the PIN (null with access off) */
-  qr: { url: string; link: string; base?: string; code: string | null };
-  takers: { id: string; name: string; code: string; live: boolean }[];
+  /** its room's QR */
+  qr: QrInfo | null;
   viewerList: Viewer[];
-  viewerStats: {
-    reporting: number;
-    latencyAvgMs: number | null;
-    latencyP95Ms: number | null;
-    rttAvgMs: number | null;
-    lossAvgPct: number | null;
-    kbpsAvg: number | null;
-    reconnects: number;
-    layers: Record<string, number>;
-  };
+  viewerStats: ViewerSummary;
+}
+
+/** A room: owns the link, QR, PIN and viewers; machines share into it. */
+export interface Room {
+  id: string;
+  code: string;
+  name: string;
+  createdAt: string;
+  hasDisplayKey: boolean;
+  link: string;
+  qr: QrInfo;
+  online: boolean;
+  viewers: number;
+  /** machine on screen (code) and its name */
+  source: string | null;
+  sourceName: string | null;
+  /** machines assigned to this room or sharing into it now */
+  members: { id: string; name: string; live: boolean }[];
+}
+
+export interface RoomDetail extends Room {
+  viewerList: Viewer[];
+  viewerStats: ViewerSummary;
 }
 
 export interface Overview {
@@ -164,6 +199,7 @@ export interface Overview {
   enrollLink: string | null;
   machines: number;
   machinesOnline: number;
+  rooms: number;
   liveShares: number;
   viewers: number;
 }

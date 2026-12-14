@@ -19,7 +19,8 @@ pub fn agent() -> ureq::Agent {
 pub struct MachineInfo {
     pub name: String,
     pub code: String,
-    /// "presenter" (Share/Stop in the tray) or "auto" (always sharing)
+    /// Servers up to 0.1.8: "presenter" or "auto" (always sharing); newer servers send `autoStart` as well
+    #[serde(default)]
     pub mode: String,
 }
 
@@ -48,7 +49,7 @@ pub struct UpdatePolicy {
     pub channel: String,
     pub hold: bool,
     pub pin: Option<String>,
-    /// Always-on machines: apply a staged update after this many minutes without viewers (None = never by viewers)
+    /// While sharing: apply a staged update after this many minutes without viewers (None = never by viewers)
     #[serde(default, rename = "idleMinutes")]
     pub idle_minutes: Option<u32>,
     /// ...or inside this nightly window, local time, "HH:MM-HH:MM" (None = no window)
@@ -56,30 +57,50 @@ pub struct UpdatePolicy {
     pub window: Option<String>,
 }
 
+/// A room (servers 0.1.9+): its link code and name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RoomRef {
+    pub code: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeviceConfig {
     pub machine: MachineInfo,
-    /// Takeover: this machine is also shown in that channel while it is live
-    #[serde(rename = "publishInto")]
+    /// Servers up to 0.1.8 (takeover): this machine is also shown in that channel while it is live
+    #[serde(default, rename = "publishInto")]
     pub publish_into: Option<ChannelRef>,
+    /// The machine's own room (servers 0.1.9+)
+    #[serde(default)]
+    pub room: Option<RoomRef>,
+    /// The room it shares to now when not its own (the QR below is that room's)
+    #[serde(default, rename = "shareRoom")]
+    pub share_room: Option<RoomRef>,
+    /// Every room, for the tray's "Share to"
+    #[serde(default)]
+    pub rooms: Vec<RoomRef>,
     /// Unused since 0.1.8 (the QR overlay was removed)
     #[serde(default)]
     pub overlay: bool,
-    /// On screen in its own or its takeover channel
+    /// On screen in some room
     #[serde(rename = "isLive")]
     pub is_live: bool,
     pub viewers: u64,
     pub qr: QrInfo,
     pub now: i64,
     pub update: Option<UpdatePolicy>,
-    /// Screen picked in the admin (stable id, see `screens`); None = the config's `display`
+    /// Start sharing automatically when Windows starts (servers 0.1.9+)
+    #[serde(default, rename = "autoStart")]
+    pub auto_start: Option<bool>,
+    /// Screen pinned in the admin (stable id, see `screens`); None = the config's `display` / the tray's choice
     #[serde(default)]
     pub screen: Option<String>,
 }
 
 impl DeviceConfig {
-    pub fn always_on(&self) -> bool {
-        self.machine.mode == "auto"
+    /// Start sharing by itself when Windows starts (older servers: an always-on machine).
+    pub fn auto_start(&self) -> bool {
+        self.auto_start.unwrap_or(self.machine.mode == "auto")
     }
 }
 
@@ -111,7 +132,7 @@ pub fn device_config(agent: &ureq::Agent, cfg: &Config, health: &serde_json::Val
     res.body_mut().read_json::<DeviceConfig>().context("device config")
 }
 
-/// Tray actions on the server: "session" (a presenter starts a new share session: new code, previous audience
+/// Tray actions on the server: "settings" (auto-start), "session" (servers up to 0.1.8: new code on a new share; previous audience
 /// disconnected) and "disconnect" (all viewers, optionally with a new code).
 pub fn device_action(agent: &ureq::Agent, cfg: &Config, action: &str, body: &serde_json::Value) -> Result<()> {
     let url = format!("{}/api/device/{action}", cfg.server());

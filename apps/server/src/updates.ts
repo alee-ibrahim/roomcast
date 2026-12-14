@@ -1,7 +1,7 @@
 /**
- * When a sender may apply a staged update. Presenter machines apply whenever they are not live. Always-on machines
- * are always live, so they also apply once nobody has watched for `idleMinutes`, or inside the nightly `window`
- * (machine local time), whichever comes first. Per-machine values override the server defaults.
+ * When a sender may apply a staged update: whenever it is not sharing, or while sharing once nobody has watched for
+ * `idleMinutes`, or inside the nightly `window` (machine local time), whichever comes first. Per-machine values
+ * override the server defaults.
  */
 
 /** "HH:MM-HH:MM" (end may be 24:00; a window may cross midnight). */

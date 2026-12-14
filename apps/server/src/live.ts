@@ -1,56 +1,49 @@
 import { EventEmitter } from "node:events";
 import type { Db } from "./db.ts";
-import { type LkRoomPresence, type Publisher, type Relay, lkRoom } from "./livekit.ts";
+import { type LkRoomPresence, type Relay, lkRoom } from "./livekit.ts";
 
-/** What a channel (/s/<code>) shows right now. */
+/** What a room (/s/<code>) shows right now. */
 export interface ChannelLive {
+  /** room code */
   code: string;
-  /** code of the machine on screen (the owner, or a machine taking over), null when nothing is live */
+  /** code of the machine on screen, null when nothing is live */
   source: string | null;
-  /** LiveKit room the viewer joins to see `source` */
+  /** LiveKit room the viewer joins (always the room's own, c-<code>) */
   room: string;
   online: boolean;
-  /** live machines that take this channel over (publish_into = this machine) */
-  takeover: boolean;
+  /** live machines sharing into this room (the most recent one is shown) */
+  sharing: string[];
   viewers: number;
   layers: number;
   epoch: number;
 }
 
-export interface MachineInput {
+export interface RoomInput {
   id: string;
   code: string;
-  publish_into_code: string | null;
   epoch: number;
 }
 
 /**
- * Picks what each channel shows:
- *  - a live machine that takes this channel over (publish_into), the most recently started one if several;
- *  - else the channel's own machine if it is live (it publishes into its own room, or into the room it takes over);
- *  - else nothing (offline).
+ * Picks what each room shows: the machine that most recently started sharing into it (others stay connected and take
+ * over again when it stops), or nothing.
  */
-export function computeChannels(machines: MachineInput[], presence: Map<string, LkRoomPresence>): Map<string, ChannelLive> {
-  const live = new Map<string, Publisher & { room: string }>();
-  for (const [room, p] of presence) for (const pub of p.publishers) live.set(pub.code, { ...pub, room });
+export function computeChannels(rooms: RoomInput[], presence: Map<string, LkRoomPresence>): Map<string, ChannelLive> {
   const out = new Map<string, ChannelLive>();
-  for (const m of machines) {
-    const takers = machines
-      .filter((x) => x.publish_into_code === m.code && live.has(x.code))
-      .map((x) => live.get(x.code)!)
-      .sort((a, b) => b.joinedAt - a.joinedAt);
-    const own = live.get(m.code);
-    const shown = takers[0] ?? own ?? null;
-    const room = shown ? shown.room : lkRoom(m.publish_into_code ?? m.code);
-    out.set(m.code, {
-      code: m.code,
+  for (const r of rooms) {
+    const room = lkRoom(r.code);
+    const p = presence.get(room);
+    const pubs = [...(p?.publishers ?? [])].sort((a, b) => b.joinedAt - a.joinedAt);
+    const shown = pubs[0] ?? null;
+    out.set(r.code, {
+      code: r.code,
       source: shown?.code ?? null,
       room,
       online: Boolean(shown),
-      takeover: Boolean(takers[0]),
-      viewers: presence.get(room)?.viewers.get(m.code) ?? 0,
+      sharing: pubs.map((x) => x.code),
+      viewers: p?.viewers.get(r.code) ?? 0,
       layers: shown?.layers ?? 0,
-      epoch: m.epoch,
+      epoch: r.epoch,
     });
   }
   return out;
@@ -59,7 +52,7 @@ export function computeChannels(machines: MachineInput[], presence: Map<string, 
 const key = (c: ChannelLive) => `${c.source}|${c.room}|${c.online}|${c.epoch}`;
 
 /**
- * Polls LiveKit and the machines table once a second and emits "ch:<code>" when what a channel shows changes.
+ * Polls LiveKit and the machines table once a second and emits "ch:<code>" when what a room shows changes.
  * Every replica runs its own loop from the same sources of truth, so no cross-replica messaging is needed.
  */
 export class LiveState extends EventEmitter {
@@ -84,14 +77,14 @@ export class LiveState extends EventEmitter {
     return this.#channels.get(code);
   }
 
-  /** Viewers currently watching a machine (in any channel showing it). */
+  /** Viewers currently watching a machine (in the room showing it). */
   watching(code: string): number {
     let n = 0;
     for (const c of this.#channels.values()) if (c.source === code) n += c.viewers;
     return n;
   }
 
-  /** Is this machine on screen in its own or its takeover channel? */
+  /** Is this machine on screen in some room? */
   isShown(code: string): boolean {
     for (const c of this.#channels.values()) if (c.source === code) return true;
     return false;
@@ -113,13 +106,7 @@ export class LiveState extends EventEmitter {
     if (this.#running) return;
     this.#running = true;
     try {
-      const machines = (
-        await this.db.query<MachineInput>(
-          `select m.id, m.code, t.code as publish_into_code, m.epoch
-             from machines m left join machines t on t.id = m.publish_into and t.revoked_at is null
-            where m.revoked_at is null order by m.name`,
-        )
-      ).rows;
+      const rooms = (await this.db.query<RoomInput>("select id, code, epoch from rooms order by name")).rows;
       let presence = new Map<string, LkRoomPresence>();
       try {
         presence = await this.relay.presence();
@@ -127,11 +114,11 @@ export class LiveState extends EventEmitter {
       } catch {
         this.#relayOk = false;
       }
-      const next = computeChannels(machines, presence);
-      for (const m of machines) {
-        const c = next.get(m.code)!;
-        const prev = this.#channels.get(m.code);
-        if (!prev || key(prev) !== key(c)) this.emit(`ch:${m.code}`, c);
+      const next = computeChannels(rooms, presence);
+      for (const r of rooms) {
+        const c = next.get(r.code)!;
+        const prev = this.#channels.get(r.code);
+        if (!prev || key(prev) !== key(c)) this.emit(`ch:${r.code}`, c);
       }
       this.#channels = next;
     } finally {

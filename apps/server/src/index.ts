@@ -15,9 +15,10 @@ await migrate(db);
 const relay = cfg.DEMO_MEDIA
   ? new DemoRelay(async () =>
       (
-        await db.query<{ code: string; home: string; viewers: number }>(
-          `select m.code, coalesce(t.code, m.code) as home, coalesce((m.stats->>'demoViewers')::int, 0) as viewers
-             from machines m left join machines t on t.id = m.publish_into
+        await db.query<{ code: string; home: string; viewers: number; joined: number }>(
+          `select m.code, r.code as home, coalesce((m.stats->>'demoViewers')::int, 0) as viewers,
+                  case when m.sharing_room_id is null then 1 else 2 end as joined
+             from machines m join rooms r on r.id = coalesce(m.sharing_room_id, m.room_id)
             where m.revoked_at is null and m.stats->>'status' = 'Sharing'`,
         )
       ).rows,
@@ -26,7 +27,7 @@ const relay = cfg.DEMO_MEDIA
 await ensurePairingCodes(db);
 const live = new LiveState(db, relay);
 live.start();
-// Always-on machines: a new pairing code once a day (PAIRING_ROTATE_AT); viewers who are in keep watching.
+// Every room: a new pairing code once a day (PAIRING_ROTATE_AT); viewers who are in keep watching.
 const rotate = () =>
   void rotateDueCodes(cfg, db)
     .then((n) => n && console.log(`pairing codes rotated: ${n}`))

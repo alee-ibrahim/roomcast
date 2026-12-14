@@ -3,9 +3,8 @@ import type { Config } from "./config.ts";
 
 /**
  * LiveKit naming:
- *  - LiveKit room `c-<code>`: the room a machine's channel lives in. A machine publishes into its own room, or into
- *    the room of the machine it takes over (publish_into).
- *  - publisher identity `src-<code>`; viewer identity `v-<channel code>.<viewer id>` (hidden subscribers).
+ *  - LiveKit room `c-<room code>`: a roomcast room. A machine publishes into its own room or the room it shares to.
+ *  - publisher identity `src-<machine code>`; viewer identity `v-<room code>.<viewer id>` (hidden subscribers).
  */
 export const lkRoom = (code: string) => `c-${code}`;
 export const sourceIdentity = (code: string) => `src-${code}`;
@@ -14,7 +13,7 @@ export const viewerIdentity = (channel: string, viewerId: string) => `v-${channe
 export interface Publisher {
   code: string;
   layers: number;
-  /** unix seconds the publisher joined (takeover: most recent wins) */
+  /** unix seconds the publisher joined (several in a room: the most recent wins) */
   joinedAt: number;
 }
 
@@ -173,13 +172,13 @@ export function summarize(ps: LkParticipant[]): LkRoomPresence {
 
 /** Fake relay for demos/screenshots: a fixed set of machines is "live", no media. */
 export class DemoRelay implements Relay {
-  constructor(private readonly live: () => Promise<{ code: string; home: string; viewers: number }[]>) {}
+  constructor(private readonly live: () => Promise<{ code: string; home: string; viewers: number; joined: number }[]>) {}
   async presence(): Promise<Map<string, LkRoomPresence>> {
     const out = new Map<string, LkRoomPresence>();
     for (const m of await this.live()) {
       const room = lkRoom(m.home);
       const p: LkRoomPresence = out.get(room) ?? { publishers: [], viewers: new Map<string, number>() };
-      p.publishers.push({ code: m.code, layers: 2, joinedAt: m.home === m.code ? 1 : 2 });
+      p.publishers.push({ code: m.code, layers: 2, joinedAt: m.joined });
       p.viewers.set(m.home, (p.viewers.get(m.home) ?? 0) + m.viewers);
       out.set(room, p);
     }

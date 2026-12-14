@@ -95,7 +95,7 @@ describe("POST /api/channels/:code/pair", () => {
   const machine = { id: "m1", code: "lounge", pairing_code: "7KPH", epoch: 1, revoked_at: null };
   const db = {
     query: async (sql: string) =>
-      sql.includes("from machines") ? { rows: [machine], rowCount: 1 } : { rows: [], rowCount: 1 },
+      sql.includes("from rooms") ? { rows: [machine], rowCount: 1 } : { rows: [], rowCount: 1 },
   } as unknown as Db;
   const routes = () =>
     viewerRoutes({ cfg: loadConfig(env), db, relay: {} as Deps["relay"], live: {} as Deps["live"], signer: new Signer("s".repeat(32)) });
@@ -136,7 +136,7 @@ describe("POST /api/pair (start page: PIN only)", () => {
   ];
   const db = {
     query: async (sql: string, params: unknown[] = []) => {
-      if (sql.includes("where pairing_code = $1")) {
+      if (sql.includes("from rooms where pairing_code = $1")) {
         const rows = machines.filter((m) => m.pairing_code === params[0]);
         return { rows, rowCount: rows.length };
       }

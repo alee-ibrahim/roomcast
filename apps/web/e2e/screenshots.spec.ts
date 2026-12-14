@@ -86,33 +86,54 @@ for (const w of WIDTHS) {
     await page.getByRole("button", { name: "Done" }).click();
 
     await page.getByRole("link", { name: "Main Hall media PC" }).first().click();
-    await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
+    await page.getByText("Pinned screen").first().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
     await shot(page, "07-machine-detail-pc", w);
+
+    await page.goto("/admin/machines");
+    await page.getByRole("link", { name: "Main Hall laptop" }).first().click();
+    await page.getByText("Pinned screen").first().waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(800);
+    await shot(page, "09-machine-detail-laptop", w);
+
+    // Rooms: list, add dialog, detail with QR / PIN, disconnect dialogs, display link.
+    await page.goto("/admin/rooms");
+    await page.getByText("Committee Room A").first().waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(800);
+    await shot(page, "04b-rooms", w);
+    await page.getByRole("button", { name: "Add room" }).first().click();
+    await page.getByRole("dialog").waitFor({ timeout: 20_000 });
+    await page.getByLabel("Name").fill(`Room ${w}`);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/04c-rooms-add-dialog-${w}.png` });
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await page.getByRole("link", { name: "Main Hall", exact: true }).first().click();
+    await page.getByText("Link and QR code").first().waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(800);
+    await shot(page, "08-room-detail", w);
     // Disconnect actions (confirm dialogs; cancelled so the seeded codes stay valid for the viewer shots).
-    await page.getByRole("button", { name: "Disconnect all viewers" }).click();
+    await page.getByRole("button", { name: "Disconnect everyone" }).click();
     await page.getByRole("alertdialog").waitFor({ timeout: 20_000 });
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/07b-machine-disconnect-all-${w}.png` });
+    await page.screenshot({ path: `${OUT}/08b-room-disconnect-all-${w}.png` });
     await page.getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("alertdialog").waitFor({ state: "hidden", timeout: 20_000 });
     await page.getByRole("button", { name: "Disconnect + new link" }).click();
     await page.getByRole("alertdialog").waitFor({ timeout: 20_000 });
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/07c-machine-disconnect-new-code-${w}.png` });
+    await page.screenshot({ path: `${OUT}/08c-room-disconnect-new-code-${w}.png` });
     await page.getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("alertdialog").waitFor({ state: "hidden", timeout: 20_000 });
 
-    await page.goto("/admin/machines");
-    await page.getByRole("link", { name: "Main Hall laptop" }).first().click();
-    await page.getByText("Takeover").first().waitFor({ timeout: 20_000 });
-    await page.waitForTimeout(800);
-    await shot(page, "09-machine-detail-laptop-takeover", w);
-    // (the display link of hall-pc is seeded for the public display page; rotate the laptop's instead)
+    // (the Main Hall display link is seeded for the public display page; rotate another room's instead)
+    await page.goto("/admin/rooms");
+    await page.getByRole("link", { name: "Committee Room A" }).first().click();
+    await page.getByText("Link and QR code").first().waitFor({ timeout: 20_000 });
     await page.getByRole("button", { name: "Display link" }).click();
     await page.getByText("Entrance display link").waitFor({ timeout: 20_000 });
     await page.waitForTimeout(600);
-    await page.screenshot({ path: `${OUT}/08-machine-display-link-${w}.png` });
+    await page.screenshot({ path: `${OUT}/08d-room-display-link-${w}.png` });
     await page.getByRole("button", { name: "Done" }).click();
 
     await page.goto("/admin/viewers");

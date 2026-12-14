@@ -240,7 +240,7 @@ export function ViewerPage() {
   }, [slug, params, rejoin]);
 
   // 2. Follow what the channel shows: another machine in the same LiveKit room -> seamless switch;
-  //    a different LiveKit room (takeover target changed) -> join again.
+  //    a different LiveKit room (the room's link changed) -> join again.
   useEffect(() => {
     if (!info || !live) return;
     if (joinedRoom.current && live.room !== joinedRoom.current) {

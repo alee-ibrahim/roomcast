@@ -6,7 +6,7 @@
 |---|---|---|
 | Glass-to-glass latency, p95 | **< 500 ms** | 150–300 ms |
 | Time to first picture after scanning | < 2 s | ~1 s |
-| Takeover: laptop starts/stops sharing, phones on the PC's link follow | < 1 s, no black gap | |
+| Room with two machines: laptop starts/stops sharing, phones on the room's link follow | < 1 s, no black gap | |
 | Phone on weak Wi-Fi / mobile data | drops to 720p (or fewer fps) instead of stalling; text stays readable | |
 | Reconnect after a Wi-Fi drop | < 5 s | |
 | Freezes over 10 minutes | 0 | |
@@ -15,8 +15,8 @@
 
 ## Manual test with real hardware
 
-1. Server running (local mode), machines added; the wall PC in always-on mode, the laptop in presenter mode set to
-   take over the PC's link.
+1. Server running (local mode), machines added; the wall PC with "Start sharing automatically" on, the laptop in the
+   same room.
 2. On the sharing machine: tray → **Measurement pattern**. A thin black/white strip appears at the bottom-left of the
    captured area; it encodes the server-synced clock every frame.
 3. On 2–3 phones (iPhone Safari, Android Chrome) on the venue Wi-Fi: scan the PC's QR, then add `?diag=1` to the
@@ -25,7 +25,7 @@
    per viewer, plus averages and the layer mix, and the machine's CPU, GPU encode % and encode time.
 4. Check, writing down the numbers:
    - latency p50/p95 for 5 minutes on the laptop source, then 5 minutes on the PC source;
-   - takeover: on the laptop, Share / Stop sharing 5 times: phones on the PC's link go to the laptop and back within a
+   - room switch: on the laptop, Share / Stop sharing 5 times: phones on the room's link go to the laptop and back within a
      second, without black;
    - throttle one phone (move far away or use mobile data): its layer drops to 720p instead of freezing;
    - walk to the far end of the room (weakest Wi-Fi): latency and loss;

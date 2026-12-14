@@ -1,9 +1,9 @@
 //! Which screen to share, independent of Windows' numbering: screens are chosen by a stable id (the monitor's
 //! device path: same monitor on the same port keeps it across reboots, reordering and replugging).
 //!
-//! Precedence: the screen the admin picked (always-on machines), else the tray's choice (presenters), else the
+//! Precedence: the screen the admin pinned (Start sharing, auto-start), else the tray's choice, else the
 //! config's `display` number (0 = primary). If the chosen screen is not connected the primary is shared and the
-//! fallback is reported; the chosen one is used again as soon as it is back. With "follow slideshow" a presenter's
+//! fallback is reported; the chosen one is used again as soon as it is back. Without a pinned screen the shared
 //! capture moves to the screen a PowerPoint slideshow runs on, and back when it ends.
 
 use serde::Serialize;
@@ -64,7 +64,7 @@ pub fn resolve(choice: &Choice, screens: &[Screen]) -> Option<Resolved> {
     }
 }
 
-/// Like `resolve`, but a slideshow running on another connected screen wins (presenters with follow on).
+/// Like `resolve`, but a slideshow running on another connected screen wins (no screen pinned in the admin).
 pub fn resolve_following(choice: &Choice, screens: &[Screen], slideshow: Option<&str>) -> Option<Resolved> {
     if let Some(id) = slideshow {
         if let Some(s) = screens.iter().find(|s| s.id == id) {
