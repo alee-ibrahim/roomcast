@@ -52,7 +52,7 @@ export function ViewersPage() {
         </Empty>
       ) : (
         <>
-          <div className="flex flex-col gap-2 md:hidden">
+          <div className="flex flex-col gap-2 lg:hidden">
             {list.map((v) => (
               <Card key={v.id} size="sm" className="py-3">
                 <CardContent className="flex items-start gap-2 px-3">
@@ -72,7 +72,7 @@ export function ViewersPage() {
               </Card>
             ))}
           </div>
-          <Card className="hidden py-0 md:flex">
+          <Card className="hidden py-0 lg:flex">
             <Table>
               <TableHeader>
                 <TableRow>
