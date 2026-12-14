@@ -79,8 +79,8 @@ for (const [i, d] of machines.entries()) {
         droppedFrames: 0,
         layers: sharing
           ? [
-              { rid: "h", width: 720, height: 1280, kbps: 1200 },
-              { rid: "f", width: 1080, height: 1920, kbps: 3000 },
+              { rid: "h", width: 720, height: 1280, kbps: 2400 },
+              { rid: "f", width: 1080, height: 1920, kbps: 6000 },
             ]
           : [],
       }),

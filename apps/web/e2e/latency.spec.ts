@@ -112,8 +112,8 @@ async function startPublisher(browser: Browser): Promise<{ ctx: BrowserContext; 
       const tr = pc.addTransceiver(video, {
         direction: "sendonly",
         sendEncodings: [
-          { rid: "h", scaleResolutionDownBy: 1.5, maxBitrate: 1_200_000, maxFramerate: 30 },
-          { rid: "f", maxBitrate: 3_000_000, maxFramerate: 30 },
+          { rid: "h", scaleResolutionDownBy: 1.5, maxBitrate: 2_400_000, maxFramerate: 30 },
+          { rid: "f", maxBitrate: 6_000_000, maxFramerate: 30 },
         ],
       });
       // Under congestion keep the resolution and drop frames instead (what the Windows sender does).
@@ -278,7 +278,7 @@ test("latency and load", async ({ browser }) => {
   const md = [
     `# roomcast latency report`,
     ``,
-    `Publisher: headless Chromium canvas 1080x1920 @ 30 fps, ${pub.codec}, simulcast h/f (1.2/3 Mbps, maintain-resolution) → WHIP → LiveKit → viewers. ${MEASURE_S} s per scenario.`,
+    `Publisher: headless Chromium canvas 1080x1920 @ 30 fps, ${pub.codec}, simulcast h/f (2.4/6 Mbps, maintain-resolution) → WHIP → LiveKit → viewers. ${MEASURE_S} s per scenario.`,
     `Latency = glass-to-glass estimate from the decoded barcode (render time − draw time), same machine clock, ms. Load viewers: \`lk perf load-test\` (logs: load-<scenario>.log).`,
     ``,
     `| scenario | viewers | p50 | p95 | max | startup p50 | fps (3 viewers) | layer (3 viewers) | freezes | reconnects |`,

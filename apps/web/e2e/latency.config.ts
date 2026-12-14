@@ -1,12 +1,13 @@
 import { defineConfig } from "@playwright/test";
 
 /**
- * End-to-end latency/load test against a running stack (app + MediaMTX + Postgres, host networking).
- * See .github/workflows/latency.yml and docs/testing.md.
+ * End-to-end latency/load and text-sharpness tests against a running stack (app + LiveKit + Postgres, host
+ * networking), one after the other (same channel). See .github/workflows/latency.yml and docs/testing.md.
  */
 export default defineConfig({
   testDir: ".",
-  testMatch: "latency.spec.ts",
+  testMatch: ["latency.spec.ts", "sharpness.spec.ts"],
+  fullyParallel: false,
   timeout: 30 * 60_000,
   workers: 1,
   reporter: [["list"]],

@@ -1,6 +1,7 @@
 //! Hardware H.264 through Media Foundation: the GPU vendor's encoder MFT (NVENC, Quick Sync, AMF), fed with
-//! D3D11 NV12 textures through an IMFDXGIDeviceManager. Low-latency CBR, no B-frames, keyframes on demand, tuned
-//! for screen content. Resolution never changes under congestion: frames are dropped instead (see whip::FrameSink).
+//! D3D11 NV12 textures through an IMFDXGIDeviceManager. Low latency, peak-constrained VBR, no B-frames, long GOP with
+//! keyframes on demand, tuned for screen content. Resolution never changes under congestion: frames are dropped
+//! instead (see whip::FrameSink).
 
 use super::gpu::Gpu;
 use crate::h264;
@@ -42,6 +43,17 @@ const AV_SCENARIO_INFO: GUID = GUID::from_u128(0xb28a6e64_3ff9_446a_8a4b_0d7a534
 /// eAVScenarioInfo_DisplayRemoting: screen content. NVENC, Quick Sync and AMF tune for sharp text and static areas
 /// (keeping detail rather than smoothing); encoders that do not know it ignore it.
 const SCENARIO_DISPLAY_REMOTING: u32 = 1;
+
+/// Peak bitrate for peak-constrained VBR: 4/3 of the mean (6 -> 8 Mbps for the full layer).
+pub fn peak_bitrate(mean: u32) -> u32 {
+    mean.saturating_mul(4) / 3
+}
+
+/// Encoder GOP in frames: long enough that only requests and the pipeline's safety net (KEYFRAME_SAFETY) make
+/// keyframes. Static screens are fed at 5 fps, so a frame count is only an upper bound in time.
+fn gop_frames(fps: u32) -> u32 {
+    fps.max(1) * 60
+}
 
 fn set_codec(codec: &ICodecAPI, key: &GUID, value: VARIANT) {
     // Not every encoder supports every knob; a refusal is not fatal.
@@ -156,15 +168,34 @@ impl Encoder {
             let (input_id, output_id) = (ins[0], outs[0]);
 
             let codec = transform.cast::<ICodecAPI>().ok();
+            let mut rc = "default rate control";
             if let Some(c) = &codec {
-                set_codec(
-                    c,
-                    &CODECAPI_AVEncCommonRateControlMode,
-                    VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
-                );
+                // Peak-constrained VBR rather than CBR: the same quality while the picture changes (up to the peak),
+                // but a static slide converges to sharp text and then costs little, where CBR pads with filler.
+                // Measured on AMF with a text slide: CBR 3 Mbps + 2 s GOP = 31.6-39.4 dB PSNR on the text, pumping
+                // with every keyframe; PCVBR 6/8 Mbps + long GOP = 41 dB on the first frame, 46.7 dB after 2 s.
+                let vbr = c
+                    .SetValue(
+                        &CODECAPI_AVEncCommonRateControlMode,
+                        &VARIANT::from(eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32),
+                    )
+                    .is_ok();
+                if vbr {
+                    rc = "peak-constrained VBR";
+                } else {
+                    rc = "CBR";
+                    set_codec(
+                        c,
+                        &CODECAPI_AVEncCommonRateControlMode,
+                        VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
+                    );
+                }
                 set_codec(c, &CODECAPI_AVEncCommonMeanBitRate, VARIANT::from(bitrate));
+                set_codec(c, &CODECAPI_AVEncCommonMaxBitRate, VARIANT::from(peak_bitrate(bitrate)));
                 set_codec(c, &CODECAPI_AVLowLatencyMode, VARIANT::from(true));
-                set_codec(c, &CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * 2));
+                // Long GOP: every keyframe restarts the text at keyframe quality (a blur every 2 s with the old
+                // GOP). Keyframes come on request (PLI from the SFU) and from the pipeline's time-based safety net.
+                set_codec(c, &CODECAPI_AVEncMPVGOPSize, VARIANT::from(gop_frames(fps)));
                 set_codec(c, &CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
                 set_codec(c, &AV_SCENARIO_INFO, VARIANT::from(SCENARIO_DISPLAY_REMOTING));
             }
@@ -173,8 +204,8 @@ impl Encoder {
             let out = video_type(&MFVideoFormat_H264, width, height, fps)?;
             out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base.0 as u32)?;
-            // Keyframe at least every 2 s (some vendor MFTs ignore CODECAPI_AVEncMPVGOPSize).
-            let _ = out.SetUINT32(&MF_MT_MAX_KEYFRAME_SPACING, fps * 2);
+            // Same long GOP for MFTs that ignore CODECAPI_AVEncMPVGOPSize.
+            let _ = out.SetUINT32(&MF_MT_MAX_KEYFRAME_SPACING, gop_frames(fps));
             if transform.SetOutputType(output_id, &out, 0).is_err() {
                 out.DeleteItem(&MF_MT_MPEG2_PROFILE)?;
                 transform.SetOutputType(output_id, &out, 0).context("encoder refused the H.264 output type")?;
@@ -201,9 +232,10 @@ impl Encoder {
 
             let events = if is_async { Some(transform.cast::<IMFMediaEventGenerator>()?) } else { None };
             tracing::info!(
-                "encoder: {name} ({}), {width}x{height} @ {fps} fps, {} kbps",
+                "encoder: {name} ({}), {width}x{height} @ {fps} fps, {} kbps ({rc}, peak {} kbps)",
                 if is_async { "async" } else { "sync" },
-                bitrate / 1000
+                bitrate / 1000,
+                peak_bitrate(bitrate) / 1000
             );
             Ok(Self {
                 transform,
