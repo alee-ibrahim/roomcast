@@ -45,6 +45,8 @@ declare global {
       reconnects: number;
       stats: PlayerStats | null;
       phase: Phase;
+      /** player events (subscribe, pause/resume, SFU stream state) */
+      events: string[];
     };
   }
 }
@@ -282,7 +284,14 @@ export function ViewerPage() {
       const med = recent.length ? [...recent].sort((a, b) => a - b)[Math.floor(recent.length / 2)]! : null;
       setLatency(med);
       const startup = player.current?.firstFrameAt ?? null;
-      window.__roomcast = { latencies: latencies.current, startupMs: startup, reconnects: reconnects.current, stats: st, phase };
+      window.__roomcast = {
+        latencies: latencies.current,
+        startupMs: startup,
+        reconnects: reconnects.current,
+        stats: st,
+        phase,
+        events: player.current?.events ?? [],
+      };
       if (++n % 5 === 0 && st) {
         const source = player.current?.identity?.replace(/^src-/, "") ?? null;
         void fetch(`/api/channels/${encodeURIComponent(slug)}/stats`, {
