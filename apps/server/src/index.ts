@@ -3,6 +3,7 @@ import { createApp } from "./app.ts";
 import { ensurePairingCodes, rotateDueCodes } from "./channels.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, migrate } from "./db.ts";
+import { ViewerIceSource } from "./ice.ts";
 import { LiveState } from "./live.ts";
 import { DemoRelay, LiveKit } from "./livekit.ts";
 import { Signer } from "./tokens.ts";
@@ -43,17 +44,20 @@ if (cfg.DEMO_MEDIA) {
   setInterval(touch, 5000).unref();
 }
 
-const app = createApp({ cfg, db, relay, live, signer: new Signer(cfg.SESSION_SECRET) });
+const ice = ViewerIceSource.fromConfig(cfg);
+ice.start();
+const app = createApp({ cfg, db, relay, live, signer: new Signer(cfg.SESSION_SECRET), ice });
 
 const server = serve({ fetch: app.fetch, port: cfg.PORT, hostname: "0.0.0.0" }, (info) => {
   console.log(
-    `roomcast listening on :${info.port} (mode ${cfg.ROOMCAST_MODE}, access ${cfg.ACCESS_MODE}${cfg.DEMO_MEDIA ? ", DEMO relay" : ""})`,
+    `roomcast listening on :${info.port} (mode ${cfg.ROOMCAST_MODE}, access ${cfg.ACCESS_MODE}, TURN ${cfg.TURN_PROVIDER}${cfg.DEMO_MEDIA ? ", DEMO relay" : ""})`,
   );
   if (!cfg.localLogin && !cfg.oidc) console.warn("No admin login configured: set ADMIN_EMAIL/ADMIN_PASSWORD or OIDC_*");
 });
 
 const shutdown = () => {
   live.stop();
+  ice.stop();
   server.close(() => void db.end().then(() => process.exit(0)));
   setTimeout(() => process.exit(0), 5000).unref();
 };
