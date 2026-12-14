@@ -36,9 +36,13 @@ pub struct Config {
     /// Name shown in the admin when enrolling (default: the computer name)
     #[serde(default)]
     pub name: Option<String>,
-    /// Display for always-on mode and the default for "Share": 1, 2, ... as numbered in Windows; 0 = primary
+    /// Display for always-on mode: 1, 2, ... as numbered in Windows; 0 = primary. The screen picked in the admin
+    /// (by stable id) takes precedence.
     #[serde(default)]
     pub display: u32,
+    /// Presenters: when a PowerPoint slideshow starts on another screen, share that screen until it ends
+    #[serde(default = "yes")]
+    pub follow_slideshow: bool,
     /// Part of that display to capture, in its pixels (always-on mode / "Share region")
     #[serde(default)]
     pub region: Option<Region>,
@@ -105,8 +109,10 @@ device_token = "rcd_paste_the_token_here"
 # name = "Room 3 laptop"
 
 # Always-on machines share this display (1, 2, ... as numbered in Windows settings; 0 = primary), optionally a
-# part of it. Presenters pick a screen or window from the tray instead.
+# part of it; a screen picked on the machine's admin page wins. Presenters pick a screen or window from the tray.
 display = 0
+# Presenters: share the screen a PowerPoint slideshow runs on while it runs (tray: Follow slideshow).
+follow_slideshow = true
 # region = { x = 0, y = 0, width = 1080, height = 1920 }
 
 # Quality: top layer size (0 = captured size, long side at most 1920), frame rate, bitrate; simulcast adds a 720p

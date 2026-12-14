@@ -9,6 +9,7 @@ mod api;
 mod config;
 mod h264;
 mod pattern;
+mod screens;
 mod updater;
 mod whip;
 #[cfg(windows)]
@@ -43,14 +44,17 @@ fn main() {
     if flag("--displays") {
         for d in win::displays::list() {
             println!(
-                "display {}{}: {} {}x{} at {},{}",
+                "display {}{}: {} ({}) {}x{} at {},{}
+  id {}",
                 d.number,
                 if d.primary { " (primary)" } else { "" },
+                d.friendly,
                 d.name,
                 d.rect.right - d.rect.left,
                 d.rect.bottom - d.rect.top,
                 d.rect.left,
-                d.rect.top
+                d.rect.top,
+                d.id
             );
         }
         return;

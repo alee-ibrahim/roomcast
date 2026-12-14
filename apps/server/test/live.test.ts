@@ -106,6 +106,7 @@ const machine = {
   update_pin: null,
   update_idle_minutes: null,
   update_window: null,
+  screen_id: null,
   stats: null,
   stats_at: null,
 };

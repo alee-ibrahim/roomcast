@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { UpdatePolicySelect, UpdateWhenSelects } from "@/components/update-policy";
-import { api, type Machine, type MachineDetail, type Viewer } from "@/lib/api";
+import { api, type Machine, type MachineDetail, type SenderScreen, type Viewer } from "@/lib/api";
 import { deviceKind, kbps, layerLabel, ms, pct, timeAgo } from "@/lib/format";
 import { copy, isOnline, machineState, watchingText } from "./Machines";
 
@@ -218,6 +218,7 @@ export function MachineDetailPage() {
                   For a wall with a laptop and a PC: set the laptop to take over the PC's link, so one printed QR shows the laptop while it shares and the PC otherwise.
                 </span>
               </label>
+              {m.mode === "auto" && <ScreenPicker m={m} onPick={(screenId) => void patch({ screenId }, "Screen saved")} />}
               {m.takers.length > 0 && (
                 <p className="text-sm text-muted-foreground">
                   Taken over by: {m.takers.map((t) => `${t.name}${t.live ? " (live now)" : ""}`).join(", ")}
@@ -325,7 +326,7 @@ export function MachineDetailPage() {
               <CardDescription>{isOnline(m) ? (m.stats?.status ?? "Online") : `Last seen ${timeAgo(m.lastSeenAt)}`}</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col divide-y">
-              <Row k="Sharing" v={m.stats?.sharing ?? "–"} />
+              <Row k="Sharing" v={sharingText(m)} />
               <Row k="GPU video encode" v={typeof m.stats?.gpuEncodePct === "number" ? `${m.stats.gpuEncodePct} %` : "–"} />
               <Row k="CPU" v={typeof m.stats?.cpuPct === "number" ? `${m.stats.cpuPct} %` : "–"} />
               <Row k="Encode time" v={ms(m.stats?.encodeMs)} />
@@ -379,5 +380,41 @@ export function MachineDetailPage() {
       </Dialog>
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </AdminShell>
+  );
+}
+
+const screenText = (s: SenderScreen) => `${s.name}${s.primary ? ", primary" : ""} (${s.width}×${s.height})`;
+
+/** What is shared, with the screen state: chosen screen not connected (sharing the primary), or following a slideshow. */
+function sharingText(m: MachineDetail): string {
+  const st = m.stats;
+  if (!st?.sharing) return "–";
+  if (st.screenFallback) return `${st.sharing} (chosen screen not connected)`;
+  if (st.following) return `${st.sharing} (following the slideshow)`;
+  return st.sharing;
+}
+
+/** Always-on machines: which screen to share, from the screens the machine reports (by stable id). */
+function ScreenPicker({ m, onPick }: { m: MachineDetail; onPick: (screenId: string | null) => void }) {
+  const screens = m.stats?.screens ?? [];
+  const missing = m.screenId !== null && !screens.some((s) => s.id === m.screenId);
+  return (
+    <label className="flex flex-col gap-1.5 text-sm">
+      <span className="font-medium">Screen</span>
+      <NativeSelect className="w-full max-w-md" value={m.screenId ?? ""} onChange={(e) => onPick(e.target.value || null)}>
+        <NativeSelectOption value="">From the machine's config (primary by default)</NativeSelectOption>
+        {screens.map((s) => (
+          <NativeSelectOption key={s.id} value={s.id}>
+            {screenText(s)}
+          </NativeSelectOption>
+        ))}
+        {missing && <NativeSelectOption value={m.screenId ?? ""}>Chosen screen (not connected)</NativeSelectOption>}
+      </NativeSelect>
+      <span className="text-xs text-muted-foreground">
+        {missing
+          ? "The chosen screen is not connected: the machine shares its primary screen until it is back."
+          : "Kept by monitor, not by Windows' numbering: replugging or reordering screens does not switch it."}
+      </span>
+    </label>
   );
 }
