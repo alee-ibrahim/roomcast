@@ -27,6 +27,8 @@ export class RoomPlayer {
   #onChange: () => void;
   firstFrameAt: number | null = null;
   startedAt = performance.now();
+  /** Last subscription/track events, newest last (diagnostics: why a layer changed). */
+  readonly events: string[] = [];
 
   constructor(videos: [HTMLVideoElement, HTMLVideoElement], onChange: () => void) {
     this.#videos = videos;
@@ -39,7 +41,10 @@ export class RoomPlayer {
       .on(RoomEvent.TrackPublished, kick)
       .on(RoomEvent.TrackUnpublished, kick)
       .on(RoomEvent.ParticipantDisconnected, kick)
-      .on(RoomEvent.Reconnected, kick);
+      .on(RoomEvent.Reconnected, kick)
+      .on(RoomEvent.Reconnecting, () => this.#log("reconnecting"))
+      .on(RoomEvent.TrackStreamStateChanged, (_pub, state) => this.#log(`stream ${state}`))
+      .on(RoomEvent.TrackSubscriptionStatusChanged, (_pub, status) => this.#log(`subscription ${status}`));
   }
 
   get activeIndex() {
@@ -84,6 +89,7 @@ export class RoomPlayer {
       // Ask for the top layer by size (the request adaptiveStream used to send, which LiveKit maps to the largest
       // layer); setVideoQuality(HIGH) did not: with two rids (h, f) the SFU kept this viewer on h.
       pub.setVideoDimensions({ width: 4096, height: 4096 });
+      this.#log(`subscribed ${want}`);
       if (this.#want !== want) {
         pub.setSubscribed(false);
         return;
@@ -127,10 +133,16 @@ export class RoomPlayer {
     });
   }
 
+  #log(e: string) {
+    this.events.push(`${Math.round(performance.now() - this.startedAt)} ${e}`);
+    if (this.events.length > 40) this.events.shift();
+  }
+
   /** Re-subscribes the current source (stall recovery). */
   refresh() {
     const cur = this.#current;
     if (!cur) return;
+    this.#log("refresh (stall)");
     cur.pub.setSubscribed(false);
     this.#current = null;
     setTimeout(() => void this.#ensure(), 300);
@@ -139,7 +151,9 @@ export class RoomPlayer {
   /** Pause the video while the page is hidden (other tab, screen off); resume on return. */
   #onVisibility = () => {
     const pub = this.#current?.pub;
-    if (pub?.isSubscribed) pub.setEnabled(!document.hidden);
+    if (!pub?.isSubscribed) return;
+    this.#log(`page ${document.hidden ? "hidden: pause" : "visible: resume"}`);
+    pub.setEnabled(!document.hidden);
   };
 
   async disconnect() {

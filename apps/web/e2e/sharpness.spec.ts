@@ -261,6 +261,22 @@ test("text sharpness at the phone", async ({ browser }) => {
   expect(res.ssim, "text SSIM at the phone").toBeGreaterThanOrEqual(MIN_SSIM);
 });
 
+/** What the test publisher sends per second: rid:width:fps:limitation for each layer (f paused shows as f:0). */
+async function publisherLayers(pub: Page): Promise<string> {
+  return pub.evaluate(async () => {
+    const pc = (window as unknown as { __pub?: RTCPeerConnection }).__pub;
+    if (!pc) return "?";
+    const out: string[] = [];
+    (await pc.getStats()).forEach((s: Record<string, unknown>) => {
+      if (s.type === "outbound-rtp" && s.kind === "video") {
+        const lim = String(s.qualityLimitationReason ?? "none");
+        out.push(`${String(s.rid ?? "?")}:${String(s.frameWidth ?? 0)}:${Math.round(Number(s.framesPerSecond ?? 0))}:${lim[0]}`);
+      }
+    });
+    return out.sort().join(",");
+  });
+}
+
 /**
  * Full screen keeps the full layer. Phone with a 1.875 DPR (Samsung "HD+" display setting, 384x854 CSS px): in
  * landscape full screen the picture box is 720 device px tall, and size-based layer selection used to drop it to
@@ -307,15 +323,27 @@ test("full screen keeps the full layer", async ({ browser }) => {
       await viewer.locator('[aria-label="Full screen"]').click();
       // Full screen must not drop it: sample every second while it settles.
       const timeline: string[] = [];
+      const publisher: string[] = [];
       let got = await sample();
       let dropped = false;
       for (let i = 0; i < SETTLE_S; i++) {
         await new Promise((r) => setTimeout(r, 1000));
         got = await sample();
         timeline.push(got.layer ?? "-");
+        publisher.push(await publisherLayers(pub));
         if (got.width !== 1920) dropped = true;
       }
-      Object.assign(got, { toFullMs, before: `${before.width}x${before.height}`, timeline: timeline.join(""), dropped });
+      const events = await viewer.evaluate(
+        () => (window as unknown as { __roomcast?: { events?: string[] } }).__roomcast?.events ?? [],
+      );
+      Object.assign(got, {
+        toFullMs,
+        before: `${before.width}x${before.height}`,
+        timeline: timeline.join(""),
+        dropped,
+        publisher: publisher.join(" "),
+        events: events.join(" | "),
+      });
       console.log(`full screen ${name}: ${JSON.stringify(got)}`);
       results.push({ name, ...got });
       await ctx.close();
