@@ -755,6 +755,19 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             slideshow = displays::slideshow_screen();
         }
 
+        // --- the shared window was closed: sharing ends (not retried, not frozen on the phones) ---
+        if stream.as_ref().is_some_and(|s| matches!(s.target, Target::Window { .. }) && s.handle.is_finished())
+            && shared.status.lock().is_ok_and(|s| *s == Status::WindowClosed)
+        {
+            share = None;
+            stop_stream(stream.take());
+            pill = None;
+            pattern = None;
+            overlay_area = None;
+            was_live = false;
+            notify::toast("Shared window closed — sharing stopped", "Nobody sees this screen any more.");
+        }
+
         // --- what should stream ---
         // Screens are resolved by stable id: a chosen screen that is not connected falls back to the primary until
         // it is back. Without a screen pinned in the admin the share follows a slideshow to another screen while it

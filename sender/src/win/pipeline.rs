@@ -25,6 +25,8 @@ pub enum Status {
     Retrying(String),
     /// Screen locked, secure desktop, or the console belongs to another session: nothing is sent (no black stream).
     Locked,
+    /// The shared window was closed: sharing ended for good (the tray turns it off; minimising does not end it).
+    WindowClosed,
     Stopped,
 }
 
@@ -36,6 +38,7 @@ impl Status {
             Status::Streaming => "Streaming".into(),
             Status::Retrying(e) => format!("Retrying: {e}"),
             Status::Locked => "Screen locked".into(),
+            Status::WindowClosed => "Shared window closed".into(),
             Status::Stopped => "Paused".into(),
         }
     }
@@ -109,6 +112,13 @@ pub fn run(cfg: Config, target: Target, shared: Arc<Shared>, stop: Arc<AtomicBoo
     let agent = crate::api::agent();
     let mut backoff = Duration::from_secs(1);
     while !stop.load(Ordering::Relaxed) {
+        // A closed window does not come back: end here (the tray stops sharing, the relay drops the stream and viewers
+        // get "waiting for the screen") instead of retrying a dead window with the last frame frozen on every phone.
+        if window_closed(&target, window_exists) {
+            tracing::info!("shared window closed; sharing stopped");
+            shared.set(Status::WindowClosed);
+            return;
+        }
         if !desktop::screen_available() {
             // Locked: send nothing (viewers see "screen locked", not a black picture) and start a fresh capture
             // once the screen is back (a capture session from before the lock can stay black).
@@ -148,6 +158,16 @@ pub fn run(cfg: Config, target: Target, shared: Arc<Shared>, stop: Arc<AtomicBoo
         backoff = (backoff * 2).min(Duration::from_secs(15));
     }
     shared.set(Status::Stopped);
+}
+
+/// The target is a window and that window no longer exists (closed or its app exited). A minimised window still exists.
+fn window_closed(target: &Target, exists: impl Fn(isize) -> bool) -> bool {
+    matches!(target, Target::Window { hwnd, .. } if !exists(*hwnd))
+}
+
+fn window_exists(hwnd: isize) -> bool {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(windows::Win32::Foundation::HWND(hwnd as _))) }
+        .as_bool()
 }
 
 /// Ends a session to start a fresh capture right away (no backoff): see `run`.
@@ -482,5 +502,50 @@ fn run_layer(job: LayerJob, slot: Arc<RwLock<Option<ID3D11Texture2D>>>) -> Resul
             true => {}
             false => return Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SW_MINIMIZE, ShowWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+    };
+    use windows::core::w;
+
+    #[test]
+    fn only_a_gone_window_ends_sharing() {
+        let win = Target::Window { hwnd: 42, title: "Slides".into() };
+        assert!(window_closed(&win, |_| false));
+        assert!(!window_closed(&win, |_| true));
+        let screen = Target::Display { id: "a".into(), name: "Screen 1".into(), use_region: false };
+        assert!(!window_closed(&screen, |_| false));
+    }
+
+    #[test]
+    fn real_window_minimised_then_closed() {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("roomcast test"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                200,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("create window");
+        let target = Target::Window { hwnd: hwnd.0 as isize, title: "roomcast test".into() };
+        assert!(!window_closed(&target, window_exists));
+        let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+        assert!(!window_closed(&target, window_exists), "minimised is not closed");
+        unsafe { DestroyWindow(hwnd) }.expect("destroy window");
+        assert!(window_closed(&target, window_exists), "closed window ends sharing");
     }
 }
