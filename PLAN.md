@@ -43,7 +43,7 @@ during an event.
 ### Relay decision: LiveKit (MediaMTX dropped in v4)
 
 MediaMTX 1.22 accepts simulcast WHIP but exposes each layer as a separate track with no per-viewer layer selection.
-LiveKit selects the layer per subscriber from bandwidth estimation and player size (`adaptiveStream`), has a native
+LiveKit selects the layer per subscriber from bandwidth estimation (and the requested size), has a native
 WHIP endpoint (simulcast rids, no Ingress, no Redis on one node), room APIs for presence/viewer counts/disconnect, an
 embedded TURN server and a load tester. The sender keeps `str0m` + Media Foundation hardware encoders (LiveKit's Rust
 SDK would bring libwebrtc and its own encoders).
@@ -55,8 +55,8 @@ peak-constrained VBR, long GOP with keyframes on request, so a static slide conv
 instead of blurring with every 2 s keyframe at 3 Mbps CBR); no 360p layer and no option
 for one (screen text is unreadable below 720p). Screen content keeps resolution under congestion and loses frame rate
 instead: encoders get the display-remoting scenario, the sender drops frames rather than scaling, the CI publisher uses
-`contentHint = "text"` + `maintain-resolution`, and phones request layers by device pixels
-(`adaptiveStream.pixelDensity = "screen"`) so they normally get the full layer. LiveKit maps two rids to low/high and
+`contentHint = "text"` + `maintain-resolution`, and viewers always request the full layer (v0.1.3: no
+`adaptiveStream` sizing; it sized by the player box and gave 720p in landscape full screen on 1.875 DPR phones). LiveKit maps two rids to low/high and
 switches a phone to 720p only when its own bandwidth estimate requires it. `simulcast = false` sends one layer.
 
 ## 3. Tray app (the main UI)

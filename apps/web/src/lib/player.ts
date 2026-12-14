@@ -11,8 +11,11 @@ import {
 /**
  * Plays one source of a LiveKit room into two stacked <video> elements. Switching source subscribes the new
  * source into the hidden element, swaps on its first frame, then drops the old one: no black gap.
- * adaptiveStream lets the SFU pick the simulcast layer per viewer from bandwidth and the element's size, measured in
- * device pixels so phones get the full layer (screen text stays sharp; 720p only when bandwidth requires it).
+ * Every viewer asks for the full layer; the SFU's bandwidth estimation still drops a viewer to 720p when its link
+ * cannot carry 1080p. No adaptiveStream sizing: it requests the layer from the element's box in device pixels, and
+ * in landscape full screen on a phone with a 1.875 DPR (Samsung HD+ setting, 384 px tall) that box is 720 px tall, so
+ * full screen got the 720p layer. Text needs the full layer even when the screen is near 720 px (a 1080p picture
+ * scaled down stays sharper than the 720p encode). A hidden tab pauses the video (what adaptiveStream did).
  */
 export class RoomPlayer {
   readonly room: Room;
@@ -28,7 +31,8 @@ export class RoomPlayer {
   constructor(videos: [HTMLVideoElement, HTMLVideoElement], onChange: () => void) {
     this.#videos = videos;
     this.#onChange = onChange;
-    this.room = new Room({ adaptiveStream: { pixelDensity: "screen" }, dynacast: false, disconnectOnPageLeave: true });
+    this.room = new Room({ adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true });
+    document.addEventListener("visibilitychange", this.#onVisibility);
     const kick = () => void this.#ensure();
     this.room
       .on(RoomEvent.ParticipantConnected, kick)
@@ -77,6 +81,9 @@ export class RoomPlayer {
     this.#pending = want;
     try {
       const track = await this.#subscribe(pub, 15_000);
+      // Ask for the top layer by size (the request adaptiveStream used to send, which LiveKit maps to the largest
+      // layer); setVideoQuality(HIGH) did not: with two rids (h, f) the SFU kept this viewer on h.
+      pub.setVideoDimensions({ width: 4096, height: 4096 });
       if (this.#want !== want) {
         pub.setSubscribed(false);
         return;
@@ -129,7 +136,14 @@ export class RoomPlayer {
     setTimeout(() => void this.#ensure(), 300);
   }
 
+  /** Pause the video while the page is hidden (other tab, screen off); resume on return. */
+  #onVisibility = () => {
+    const pub = this.#current?.pub;
+    if (pub?.isSubscribed) pub.setEnabled(!document.hidden);
+  };
+
   async disconnect() {
+    document.removeEventListener("visibilitychange", this.#onVisibility);
     this.#current = null;
     await this.room.disconnect();
   }
