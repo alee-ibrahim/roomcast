@@ -52,7 +52,7 @@ pub struct Config {
     /// Bitrate of the full-size layer
     #[serde(default = "default_bitrate")]
     pub bitrate_kbps: u32,
-    /// Also send 720p and 360p layers so each phone gets what its connection can take
+    /// Also send a 720p layer so a phone that cannot take the full picture gets that instead
     #[serde(default = "yes")]
     pub simulcast: bool,
     /// Show the QR code on the shared screen while sharing (never part of the stream)
@@ -106,8 +106,9 @@ device_token = "rcd_paste_the_token_here"
 display = 0
 # region = { x = 0, y = 0, width = 1080, height = 1920 }
 
-# Quality: top layer size (0 = captured size, long side at most 1920), frame rate, bitrate; simulcast adds 720p and
-# 360p layers so phones on weak Wi-Fi or mobile data get a smaller one automatically.
+# Quality: top layer size (0 = captured size, long side at most 1920), frame rate, bitrate; simulcast adds a 720p
+# layer (~40 % of the bitrate) for phones that cannot take the full picture. Two layers, nothing smaller: screen text
+# stays readable. simulcast = false sends the full layer only.
 width = 0
 height = 0
 fps = 30
@@ -236,8 +237,8 @@ pub struct Layer {
 }
 
 impl Config {
-    /// Layers to encode, lowest first (LiveKit rids q/h/f). The top layer is `output_size`; lower layers have a
-    /// short side of 720 and 360 pixels when the top layer is larger than that.
+    /// Layers to encode, lowest first (LiveKit rids h/f): the full layer (`output_size`, up to 1080p) and, when it is
+    /// larger than that, a 720p layer. No smaller layer: below 720p screen text is unreadable.
     pub fn layers(&self, area_w: u32, area_h: u32) -> Vec<Layer> {
         let (w, h) = self.output_size(area_w, area_h);
         let full = Layer { rid: "f", width: w, height: h, kbps: self.bitrate_kbps };
@@ -248,13 +249,9 @@ impl Config {
         let short = w.min(h) as f64;
         let scaled = |target: f64| (even(w as f64 * target / short), even(h as f64 * target / short));
         let mut out = Vec::new();
-        if short > 400.0 {
-            let (qw, qh) = scaled(360.0);
-            out.push(Layer { rid: "q", width: qw, height: qh, kbps: (self.bitrate_kbps * 13 / 100).max(250) });
-        }
         if short > 800.0 {
             let (hw, hh) = scaled(720.0);
-            out.push(Layer { rid: "h", width: hw, height: hh, kbps: (self.bitrate_kbps / 2).max(600) });
+            out.push(Layer { rid: "h", width: hw, height: hh, kbps: (self.bitrate_kbps * 40 / 100).max(600) });
         }
         out.push(full);
         out
@@ -279,13 +276,14 @@ mod tests {
     }
 
     #[test]
-    fn three_layers_for_a_portrait_wall() {
+    fn two_layers_for_a_portrait_wall() {
         let cfg = Config::parse(&filled()).unwrap();
         let l = cfg.layers(1080, 1920);
-        assert_eq!(l.iter().map(|x| x.rid).collect::<Vec<_>>(), vec!["q", "h", "f"]);
-        assert_eq!((l[0].width, l[0].height), (360, 640));
-        assert_eq!((l[1].width, l[1].height), (720, 1280));
-        assert_eq!((l[2].width, l[2].height), (1080, 1920));
+        assert_eq!(l.iter().map(|x| x.rid).collect::<Vec<_>>(), vec!["h", "f"]);
+        assert_eq!((l[0].width, l[0].height, l[0].kbps), (720, 1280, 1200));
+        assert_eq!((l[1].width, l[1].height, l[1].kbps), (1080, 1920, 3000));
+        // A 720p source (or smaller) is sent as one layer.
+        assert_eq!(cfg.layers(1280, 720).len(), 1);
         let mut single = cfg.clone();
         single.simulcast = false;
         assert_eq!(single.layers(1080, 1920).len(), 1);

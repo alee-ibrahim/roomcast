@@ -69,8 +69,7 @@ for (const [i, d] of machines.entries()) {
         droppedFrames: 0,
         layers: sharing
           ? [
-              { rid: "q", width: 360, height: 640, kbps: 400 },
-              { rid: "h", width: 720, height: 1280, kbps: 1500 },
+              { rid: "h", width: 720, height: 1280, kbps: 1200 },
               { rid: "f", width: 1080, height: 1920, kbps: 3000 },
             ]
           : [],
@@ -102,7 +101,7 @@ if (Number(viewerCount.n) === 0) {
           jitterMs: 2 + (v % 5),
           lossPct: v % 4 === 0 ? 0.4 : 0,
           fps: 30 - (v % 3),
-          kbps: v % 3 === 2 ? 1400 : 2900 + ((v * 53) % 300),
+          kbps: v % 3 === 2 ? 1150 : 2900 + ((v * 53) % 300),
           reconnects: v % 5 === 0 ? 1 : 0,
           startupMs: 600 + ((v * 97) % 900),
           width: v % 3 === 2 ? 720 : 1080,

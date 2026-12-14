@@ -455,7 +455,7 @@ export function ViewerPage() {
             </p>
             <Row k="glass-to-glass" v={latency === null ? "no pattern" : ms(latency)} />
             <Row k="startup" v={ms(player.current?.firstFrameAt)} />
-            <Row k="layer" v={stats?.layer ? { f: "full", h: "medium", q: "low" }[stats.layer] ?? stats.layer : "–"} />
+            <Row k="layer" v={stats?.layer ? { f: "1080p (full)", h: "720p" }[stats.layer] ?? stats.layer : "–"} />
             <Row k="video" v={stats?.width ? `${stats.width}×${stats.height} ${stats.codec ?? ""}` : "–"} />
             <Row k="fps" v={stats?.fps?.toFixed(0) ?? "–"} />
             <Row k="bitrate" v={kbps(stats?.kbps)} />

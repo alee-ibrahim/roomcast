@@ -37,8 +37,12 @@ laptop; when it stops, the PC's picture returns. One printed QR (the PC's) is en
 
 ## Quality and load
 
-Three simulcast layers (full size up to 1920 on the long side, 720p, 360p) so each phone gets what its connection
-can take; `simulcast = false` sends one layer. The app runs at below-normal priority with its own GPU device at
+Two simulcast layers: the full picture (up to 1920 on the long side, ~3 Mbps) and 720p (~1.2 Mbps, 40 % of
+`bitrate_kbps`). Nothing smaller: below 720p screen text is unreadable. A source of 720p or less is sent as one layer, and
+`simulcast = false` always sends one. Screen content keeps its resolution under congestion: the encoders are tuned for
+screen content (Media Foundation display-remoting scenario: NVENC, Quick Sync, AMF) and the sender drops frames rather
+than lowering the resolution; a phone moves to 720p only when its own connection cannot take the full layer. Phones
+ask for layers by their screen's device pixels, so a phone normally gets the full layer. The app runs at below-normal priority with its own GPU device at
 reduced GPU priority, frames never leave the GPU, and it reports CPU %, GPU Video Encode %, encode time and layers to
 the admin (machine page → Health).
 

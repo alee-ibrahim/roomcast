@@ -6,7 +6,7 @@ installs such as an LED-wall PC share all the time.
 
 - **Tray app** (`sender/`, Rust, Windows, the main UI): Share a screen / a window / a region, Stop, LIVE indicator with
   the viewer count, the machine's permanent link and QR (copy, or show on screen). Captures with Windows Graphics Capture,
-  encodes three simulcast layers (1080p/720p/360p) of H.264 on the GPU (Quick Sync, NVENC or AMF through Media
+  encodes two simulcast layers (1080p and 720p) of H.264, tuned for screen content, on the GPU (Quick Sync, NVENC or AMF through Media
   Foundation) and publishes them with WHIP. Low priority, no CPU copies of frames, never touches the show output.
   Optional QR overlay on the wall that is left out of the stream. Signed auto-updates that never restart while the
   machine is on screen. Starts with Windows; nobody has to set anything up during an event.
