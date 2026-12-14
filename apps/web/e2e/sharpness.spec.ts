@@ -223,7 +223,8 @@ test("text sharpness at the phone", async ({ browser }) => {
   test.skip(!TOKEN, "SEED_DEVICE_TOKEN is not set");
   mkdirSync(OUT, { recursive: true });
   const pub = await startPublisher(browser);
-  await new Promise((r) => setTimeout(r, 3000));
+  const warmup = await waitPublisherFull(pub);
+  console.log(`publisher 1080p steady after ${warmup} ms`);
 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   const viewer = await ctx.newPage();
@@ -278,6 +279,25 @@ async function publisherLayers(pub: Page): Promise<string> {
 }
 
 /**
+ * The CI publisher is a fresh headless Chrome: its own bandwidth estimate ramps up and it sends the 1080p layer
+ * only after a few seconds. A viewer that joins before that starts on 720p and the SFU moves it up only later (seen
+ * as 9-12 s on 720p for whichever viewer came first). The Windows sender sends both layers from the first frame
+ * (on the LAN test server every fresh viewer's first frame was 1080p), so wait until this publisher's 1080p layer
+ * has been sending for 3 s in a row before any viewer joins. Returns the wait in ms (at most 30 s).
+ */
+async function waitPublisherFull(pub: Page): Promise<number> {
+  const t0 = Date.now();
+  let steady = 0;
+  while (steady < 3 && Date.now() - t0 < 30_000) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const f = (await publisherLayers(pub)).split(",").find((l) => l.startsWith("f:"));
+    const [, width, fps] = f?.split(":") ?? [];
+    steady = Number(width) >= 1920 && Number(fps) > 0 ? steady + 1 : 0;
+  }
+  return Date.now() - t0;
+}
+
+/**
  * Full screen keeps the full layer. Phone with a 1.875 DPR (Samsung "HD+" display setting, 384x854 CSS px): in
  * landscape full screen the picture box is 720 device px tall, and size-based layer selection used to drop it to
  * 720p. Checked in the rotated full screen (phone held upright, CSS rotation) and in a real landscape viewport.
@@ -285,7 +305,8 @@ async function publisherLayers(pub: Page): Promise<string> {
 test("full screen keeps the full layer", async ({ browser }) => {
   test.skip(!TOKEN, "SEED_DEVICE_TOKEN is not set");
   const pub = await startPublisher(browser);
-  await new Promise((r) => setTimeout(r, 3000));
+  const warmup = await waitPublisherFull(pub);
+  console.log(`publisher 1080p steady after ${warmup} ms`);
   const results: Record<string, unknown>[] = [];
   try {
     for (const [name, viewport] of [
