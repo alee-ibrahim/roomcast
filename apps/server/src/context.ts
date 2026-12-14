@@ -2,6 +2,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
 import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
+import type { IceSource } from "./ice.ts";
 import type { LiveState } from "./live.ts";
 import type { Relay } from "./livekit.ts";
 import type { AdminClaims, Signer } from "./tokens.ts";
@@ -12,6 +13,8 @@ export interface Deps {
   relay: Relay;
   live: LiveState;
   signer: Signer;
+  /** TURN servers and media NAT addresses for viewers (optional: tests and demo mode have none) */
+  ice?: IceSource;
 }
 
 export type AppEnv = { Variables: { admin: AdminClaims } };

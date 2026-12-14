@@ -7,6 +7,13 @@ import {
   RoomEvent,
   Track,
 } from "livekit-client";
+import { setMediaNatIps } from "./nat-twins";
+
+/** TURN servers and media NAT addresses from the join response (server TURN_PROVIDER / MEDIA_NAT_IPS). */
+export interface ViewerIce {
+  iceServers: RTCIceServer[];
+  natIps: string[];
+}
 
 /**
  * Plays one source of a LiveKit room into two stacked <video> elements. Switching source subscribes the new
@@ -59,9 +66,12 @@ export class RoomPlayer {
     return this.#current?.identity ?? null;
   }
 
-  async connect(url: string, token: string) {
+  async connect(url: string, token: string, ice?: ViewerIce | null) {
     this.startedAt = performance.now();
-    await this.room.connect(url, token, { autoSubscribe: false });
+    setMediaNatIps(ice?.natIps);
+    // Our own TURN servers replace LiveKit's defaults; "all" keeps the direct LAN path first.
+    const rtcConfig = ice?.iceServers.length ? { iceServers: ice.iceServers } : undefined;
+    await this.room.connect(url, token, { autoSubscribe: false, rtcConfig });
     await this.#ensure();
   }
 
@@ -192,6 +202,15 @@ export interface PlayerStats {
   codec: string | null;
   /** simulcast layer the SFU sends this viewer: f (full) or h (720p), from the decoded size */
   layer: string | null;
+  /** media path: direct (LAN) or relay (TURN) */
+  route: "direct" | "relay" | null;
+}
+
+function routeOf(report: RTCStatsReport, localCandidateId: string | null): "direct" | "relay" | null {
+  if (!localCandidateId) return null;
+  const local = report.get(localCandidateId) as { candidateType?: string } | undefined;
+  if (!local?.candidateType) return null;
+  return local.candidateType === "relay" ? "relay" : "direct";
 }
 
 export function layerOf(width: number | null, height: number | null): string | null {
@@ -208,11 +227,15 @@ export class StatsSampler {
     if (!report) return null;
     let inbound: Record<string, number | string | undefined> | undefined;
     let rtt: number | null = null;
+    let localCandidateId: string | null = null;
     const codecs = new Map<string, string>();
     report.forEach((s: Record<string, unknown>) => {
       if (s.type === "inbound-rtp" && s.kind === "video") inbound = s as Record<string, number | string | undefined>;
       if (s.type === "candidate-pair" && s.nominated && typeof s.currentRoundTripTime === "number") {
         rtt = s.currentRoundTripTime * 1000;
+      }
+      if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded" && typeof s.localCandidateId === "string") {
+        localCandidateId = s.localCandidateId;
       }
       if (s.type === "codec" && typeof s.id === "string" && typeof s.mimeType === "string") codecs.set(s.id, s.mimeType);
     });
@@ -249,6 +272,7 @@ export class StatsSampler {
       height,
       codec: codecs.get(codecId)?.replace(/^video\//, "") ?? null,
       layer: layerOf(width, height),
+      route: routeOf(report, localCandidateId),
     };
   }
 

@@ -59,6 +59,29 @@ audience is disconnected); always-on machines get one daily at `PAIRING_ROTATE_A
 time: set `TZ` on the app container), and viewers who are in keep watching. The tray menu and the admin have
 "Disconnect all viewers" and "Disconnect all & new code". `ACCESS_MODE=off`: anyone who can reach the server watches.
 
+## Viewers off the venue network (TURN, no inbound ports)
+
+For phones that are not on the venue Wi-Fi (mobile data, another site) while the server stays on the LAN with no
+port forwarding: the web app goes out through a tunnel (Cloudflare Tunnel or any reverse proxy that passes
+WebSockets: `/lk/rtc` is LiveKit's signalling socket), and the media goes through a TURN relay.
+
+- `TURN_PROVIDER=cloudflare` + `CLOUDFLARE_TURN_KEY_ID` / `CLOUDFLARE_TURN_KEY_API_TOKEN` (a Cloudflare Realtime
+  TURN key). The app mints short-lived credentials (`TURN_TTL_SECONDS`, default 24 h; shared by viewers and renewed
+  at half-life) and hands them to each viewer with its join token. The key never reaches browsers. Or
+  `TURN_PROVIDER=static` with `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL` (your own coturn).
+- `MEDIA_NAT_IPS=auto` (or the address itself): the public IPv4 address LiveKit's outgoing traffic leaves from.
+  LiveKit keeps advertising only its LAN address (`NODE_IP`), so phones on the LAN connect directly as before. A
+  TURN relay only forwards packets from addresses the phone has a permission for, and the phone makes permissions
+  for the addresses in LiveKit's candidates, so the viewer adds a copy of each private candidate with this address.
+  LiveKit sends its connectivity checks out to the phone's relay address, the relay now accepts them, and ICE
+  connects through the relay: no inbound port, the server only makes outbound UDP. `auto` asks `STUN_SERVER`
+  (default `stun.cloudflare.com:3478`) every 10 minutes. LiveKit must be allowed to send UDP to the internet (any
+  port: relay ports are assigned per session).
+- Behind a tunnel, a whole venue reaches the app from one public address: raise `JOIN_RATE_LIMIT` (viewer joins per
+  address per minute, default 60) to more than the audience, e.g. 600.
+- The viewer's diagnostics (and the admin's viewer list, "via TURN") show which path a phone uses. Relayed traffic
+  is billed by the TURN provider (Cloudflare: per GB sent to phones).
+
 Very restrictive networks: enable LiveKit's embedded TURN in `deploy/livekit.yaml` (`turn:` section; TLS 5349 or
 443 on a second IP, UDP 3478).
 

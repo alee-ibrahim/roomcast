@@ -28,6 +28,7 @@ const statsSchema = z.object({
   viewerId: z.string().regex(VIEWER_ID_RE),
   latencyMs: z.number().min(0).max(600_000).nullish(),
   rttMs: z.number().min(0).max(60_000).nullish(),
+  route: z.enum(["direct", "relay"]).nullish(),
   jitterMs: z.number().min(0).max(60_000).nullish(),
   lossPct: z.number().min(0).max(100).nullish(),
   fps: z.number().min(0).max(240).nullish(),
@@ -82,9 +83,9 @@ const heartbeatSchema = z
 const RESOURCE_RE = /^\/whip\/v1\/[A-Za-z0-9_-]{1,64}$/;
 
 export function viewerRoutes(deps: Deps) {
-  const { cfg, db, relay, live, signer } = deps;
+  const { cfg, db, relay, live, signer, ice } = deps;
   const app = new Hono();
-  const joinLimiter = new RateLimiter(60, 60_000);
+  const joinLimiter = new RateLimiter(cfg.JOIN_RATE_LIMIT, 60_000);
   // Code guesses: 10 wrong ones a minute per address (31^6 ≈ 900 million codes). Right codes do not count, so a
   // roomful of phones behind one NAT address can all pair at once.
   const pairLimiter = new RateLimiter(10, 60_000);
@@ -175,8 +176,11 @@ export function viewerRoutes(deps: Deps) {
     const viewerId = r.session?.id ?? (VIEWER_ID_RE.test(body.viewerId ?? "") ? body.viewerId! : randomUUID());
     if (r.session) await db.query("update viewer_sessions set last_seen_at = now() where id = $1", [r.session.id]);
     const st = state(live.get(code), r.machine);
-    const token = await relay.token({ identity: viewerIdentity(code, viewerId), room: st.room, subscribe: true, hidden: true, ttlSeconds: 24 * 3600 });
-    return c.json({ channel: { name: r.machine.name, code }, viewerId, livekitUrl: cfg.livekitPublicUrl, token, ...st });
+    const [token, iceCfg] = await Promise.all([
+      relay.token({ identity: viewerIdentity(code, viewerId), room: st.room, subscribe: true, hidden: true, ttlSeconds: 24 * 3600 }),
+      ice?.get() ?? null,
+    ]);
+    return c.json({ channel: { name: r.machine.name, code }, viewerId, livekitUrl: cfg.livekitPublicUrl, token, ice: iceCfg, ...st });
   });
 
   // Server-sent events: what the channel shows now; "ended" when this viewer was disconnected (pairing mode).

@@ -46,7 +46,10 @@ function ViewerList({ viewers, onRemove }: { viewers: Viewer[]; onRemove: (v: Vi
           <div key={v.id} className="flex items-start gap-2 py-2">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">
-                {deviceKind(v.userAgent)} <span className="font-normal text-muted-foreground">· {layerLabel(v.stats.layer)}</span>
+                {deviceKind(v.userAgent)} <span className="font-normal text-muted-foreground">
+                  · {layerLabel(v.stats.layer)}
+                  {v.stats.route === "relay" ? " · via TURN" : ""}
+                </span>
               </p>
               <p className="text-xs text-muted-foreground">
                 Latency {ms(v.stats.latencyMs)} · loss {pct(v.stats.lossPct)} · {kbps(v.stats.kbps)}
