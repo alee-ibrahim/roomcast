@@ -125,7 +125,7 @@ describe("viewer sessions last until disconnected", () => {
 
 describe("QR", () => {
   it("carries the pairing code, or is the plain link with access off", () => {
-    expect(qrInfo(loadConfig(base), machine)).toMatchObject({ url: "https://cast.example.org/s/k7m2?c=K7M2QX", code: "K7M2QX" });
+    expect(qrInfo(loadConfig(base), machine)).toMatchObject({ url: "https://cast.example.org/s/k7m2/K7M2QX", link: "https://cast.example.org/s/k7m2/K7M2QX", base: "https://cast.example.org/s/k7m2", code: "K7M2QX" });
     expect(qrInfo(loadConfig({ ...base, ACCESS_MODE: "off" }), machine)).toMatchObject({ url: "https://cast.example.org/s/k7m2", code: null });
   });
 });

@@ -135,11 +135,11 @@ export function MachineDetailPage() {
   const targets = (all.data ?? []).filter((x) => x.id !== m.id && !x.publishInto && !x.revokedAt);
   const disconnectAll = (newCode: boolean) =>
     setConfirm({
-      title: newCode ? "Disconnect all viewers and change the code?" : "Disconnect all viewers?",
+      title: newCode ? "Disconnect all viewers and change the link?" : "Disconnect all viewers?",
       description: m.qr.code
-        ? `Every phone stops now and needs ${newCode ? "the new" : "the"} code to watch again.`
+        ? `Every phone stops now and needs ${newCode ? "the new link or QR" : "the link or QR"} to watch again.`
         : "Every phone stops now (they reconnect by opening the link again).",
-      action: newCode ? "Disconnect all + new code" : "Disconnect all",
+      action: newCode ? "Disconnect all + new link" : "Disconnect all",
       destructive: true,
       onConfirm: () =>
         void api<{ removed: number }>(`/api/admin/machines/${m.id}/disconnect-viewers`, { method: "POST", json: { newCode } }).then((r) => {
@@ -150,7 +150,7 @@ export function MachineDetailPage() {
   const removeViewer = (v: Viewer) =>
     setConfirm({
       title: "Disconnect this viewer?",
-      description: m.qr.code ? "Their stream stops now; they need the code to watch again." : "Their stream stops now.",
+      description: m.qr.code ? "Their stream stops now; they need the link or QR to watch again." : "Their stream stops now.",
       action: "Disconnect",
       destructive: true,
       onConfirm: () =>
@@ -174,7 +174,7 @@ export function MachineDetailPage() {
             <Button
               variant="outline"
               nativeButton={false}
-              render={<a href={`${m.qr.url}${m.qr.code ? "&" : "?"}diag=1`} target="_blank" rel="noreferrer" />}
+              render={<a href={`${m.qr.url}?diag=1`} target="_blank" rel="noreferrer" />}
             >
               <ExternalLinkIcon /> Open viewer
             </Button>
@@ -264,35 +264,32 @@ export function MachineDetailPage() {
                 {!m.qr.code
                   ? "Permanent: print it or show it on a screen."
                   : m.mode === "auto"
-                    ? "Scan the QR or enter the code at the link. New code every day; anyone already watching stays on."
-                    : "Scan the QR or enter the code at the link. New code each time sharing starts."}
+                    ? "Scan the QR or open the link. New link every day; anyone already watching stays on."
+                    : "Scan the QR or open the link. New link each time sharing starts."}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               <div className="mx-auto w-full max-w-56">
                 <QrCode value={m.qr.url} label={`QR code for ${m.name}`} />
               </div>
-              <p className="truncate text-center font-mono text-xs text-muted-foreground">{m.qr.link}</p>
+              <p className="text-center font-mono text-xs break-all text-muted-foreground">{m.qr.link.replace(/^https?:\/\//, "")}</p>
               {m.qr.code && (
                 <>
-                  <p className="text-center text-sm text-muted-foreground">
-                    Code <span className="font-mono text-xl font-semibold tracking-[0.2em] text-foreground">{m.qr.code}</span>
-                  </p>
                   <div className="flex flex-wrap gap-2 [&>*]:flex-1">
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() =>
                         void api(`/api/admin/machines/${m.id}/new-code`, { method: "POST" }).then(() => {
-                          toast.success("New code");
+                          toast.success("New link");
                           refresh();
                         })
                       }
                     >
-                      <RefreshCwIcon /> New code
+                      <RefreshCwIcon /> New link
                     </Button>
                     <Button variant="outline" size="sm" className="text-destructive" onClick={() => disconnectAll(true)}>
-                      <ShieldOffIcon /> Disconnect + new code
+                      <ShieldOffIcon /> Disconnect + new link
                     </Button>
                   </div>
                 </>

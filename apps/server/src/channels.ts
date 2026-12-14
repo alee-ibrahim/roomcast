@@ -49,14 +49,17 @@ export async function machineById(db: Db, id: string): Promise<MachineRow | unde
 }
 
 /**
- * What the QR encodes and the code shown next to it. Pairing mode: /s/<channel>?c=<code> (a scan pairs at once;
- * the code can also be typed on /s/<channel>). Access off: the plain link.
+ * The link people get (QR, copy link, entrance display). Pairing mode: the code is part of the link,
+ * /s/<channel>/<code>: opening it pairs at once and nobody is asked for a code. `link` and `url` are the same
+ * full link (tray apps up to 0.1.2 copy `link` and show `code` as a caption). /s/<channel>?c=<code> keeps working,
+ * and the bare /s/<channel> asks for the code only as a fallback. Access off: the plain link.
  * `rotating` / `expiresIn` stay for tray apps up to 0.1.2, which require them.
  */
 export function qrInfo(cfg: Config, m: Pick<MachineRow, "code" | "pairing_code">) {
-  const link = `${cfg.PUBLIC_URL}/s/${m.code}`;
+  const base = `${cfg.PUBLIC_URL}/s/${m.code}`;
   const code = cfg.pairing ? m.pairing_code : null;
-  return { url: code ? `${link}?c=${code}` : link, link, code, rotating: false, expiresIn: null };
+  const url = code ? `${base}/${code}` : base;
+  return { url, link: url, base, code, rotating: false, expiresIn: null };
 }
 
 /** A viewer session is valid until it is disconnected: revoked, or the channel moved to a new epoch. No time limit. */

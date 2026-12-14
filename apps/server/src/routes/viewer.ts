@@ -102,7 +102,8 @@ export function viewerRoutes(deps: Deps) {
     return CODE_RE.test(code) ? c.redirect(`/s/${code}`, 302) : c.notFound();
   });
 
-  // Pairing: the viewer page posts the code from ?c= (QR scan) or from the code form; a right code sets the cookie.
+  // Pairing: the viewer page posts the code from its link (/s/<slug>/<code>, or ?c= from older links) or from the
+  // fallback code form; a right code sets the cookie.
   app.post("/api/channels/:code/pair", async (c) => {
     c.header("cache-control", "no-store");
     const code = c.req.param("code");

@@ -77,15 +77,17 @@ pattern for latency tests.
 
 - The phone page auto-plays (muted video, no controls), follows takeovers without a black gap (same LiveKit room:
   subscribe new, swap on first frame; other room: rejoin) and recovers by itself forever.
-- **Access (`ACCESS_MODE`, default `pairing`)**: every channel has a 6-character pairing code (no 0/O, 1/I/L), shown
-  under the QR in the tray overlay, on the entrance-display page and in the admin. The QR encodes `/s/<channel>?c=<code>`
-  (a scan pairs at once); people can also open `/s/<channel>` and type the code. A right code gives a signed cookie
-  bound to the channel and its session generation, with no time limit: viewers keep watching until disconnected.
+- **Access (`ACCESS_MODE`, default `pairing`)**: every channel has a 6-character pairing code (no 0/O, 1/I/L) that is
+  part of its link: `/s/<channel>/<code>`. The QR, Copy link, the tray overlay, the entrance display and the admin all
+  give that full link and show no separate code. Opening it pairs at once, sets a signed cookie (bound to the channel
+  and its session generation, no time limit: viewers keep watching until disconnected) and the address bar drops to
+  `/s/<channel>` so a forwarded address does not carry the code. `/s/<channel>?c=<code>` (older links) still works;
+  the bare `/s/<channel>` asks for the code only as a fallback (cookie cleared, link typed without the code).
   - New code: when a presenter starts a new share session (the previous audience is disconnected), on demand ("New
     code" in the admin), and for always-on machines daily at `PAIRING_ROTATE_AT` (default 04:00; viewers who are in
     keep watching).
   - Tray menu and admin: "Disconnect all viewers" and "Disconnect all & new code" (removes everyone from LiveKit and
-    ends their sessions; they need the code again).
+    ends their sessions; they need the new link or QR).
   - `ACCESS_MODE=off`: anyone who can reach the server watches (`/s/<channel>` only, printable permanent QR).
   - Rolling (time-window) QR codes were dropped in v0.1.3 in favour of this.
 

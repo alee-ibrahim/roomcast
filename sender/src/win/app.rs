@@ -169,7 +169,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let stop_item = MenuItem::new("Stop sharing", false, None);
     let copy_item = MenuItem::new("Copy link", false, None);
     let disconnect_item = MenuItem::new("Disconnect all viewers", false, None);
-    let disconnect_code_item = MenuItem::new("Disconnect all && new code", false, None);
+    let disconnect_code_item = MenuItem::new("Disconnect all && new link", false, None);
     let qr_item = CheckMenuItem::new("Show QR code on screen", true, cfg.as_ref().is_none_or(|c| c.qr_overlay), None);
     let pattern_item = CheckMenuItem::new("Measurement pattern (latency test)", true, false, None);
     let pause_item = CheckMenuItem::new("Pause (always-on)", false, false, None);
@@ -442,7 +442,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 let new_code = id == *disconnect_code_item.id();
                 if let Some(c) = cfg.clone() {
                     status_item.set_text(if new_code {
-                        "Disconnecting viewers, new code…"
+                        "Disconnecting viewers, new link…"
                     } else {
                         "Disconnecting viewers…"
                     });
@@ -525,10 +525,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             if let Some(area) = area {
                 match (qr_item.is_checked() && device.as_ref().is_some_and(|d| d.overlay), &device) {
                     (true, Some(d)) => {
-                        let caption = match &d.qr.code {
-                            Some(code) => format!("Code {code}"),
-                            None => "Scan to watch on your phone".to_string(),
-                        };
+                        // The full link (the code is part of it): nobody needs a separate code.
+                        let caption = d.qr.url.trim_start_matches("https://").trim_start_matches("http://").to_string();
                         match qr.as_mut() {
                             Some(o) => o.update(&d.qr.url, &caption),
                             None => qr = QrOverlay::show(area, c.qr_corner, c.qr_size_percent, &d.qr.url, &caption),
