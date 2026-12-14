@@ -1,10 +1,14 @@
 pub mod app;
 pub mod capture;
+pub mod card;
 pub mod desktop;
 pub mod displays;
 pub mod encoder;
 pub mod gpu;
 pub mod metrics;
+pub mod notify;
 pub mod overlay;
 pub mod pipeline;
+pub mod qrwindow;
+pub mod setup;
 pub mod system;
