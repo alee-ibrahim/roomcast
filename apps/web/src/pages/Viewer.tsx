@@ -276,6 +276,20 @@ export function ViewerPage() {
     void syncClock().then((c) => (clockOffset.current = c.offsetMs));
   }, []);
 
+  // 4b. Subscribed but no picture for a while (weak link: the first keyframe is slow to get through).
+  const [weak, setWeak] = useState(false);
+  useEffect(() => {
+    if (phase !== "connecting" && phase !== "loading") {
+      setWeak(false);
+      return;
+    }
+    const t = window.setInterval(() => {
+      const since = player.current?.waitingSince;
+      setWeak(since != null && performance.now() - since > 4_000);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [phase]);
+
   // 5. Stall watchdog: no new frames for 8 s while the source is live -> re-subscribe.
   useEffect(() => {
     if (phase !== "playing") return;
@@ -498,6 +512,11 @@ export function ViewerPage() {
                     <p className="text-base font-medium text-white">{ISSUES[issue.kind].title}</p>
                     <p className="max-w-xs text-sm text-white/60">{ISSUES[issue.kind].body}</p>
                   </>
+                ) : weak ? (
+                  <>
+                    <p className="text-base font-medium text-white">Weak connection — waiting for video</p>
+                    <p className="max-w-xs text-sm text-white/60">The picture appears as soon as it gets through.</p>
+                  </>
                 ) : (
                   <p className="text-sm text-white/70">Connecting…</p>
                 )}
@@ -542,6 +561,10 @@ export function ViewerPage() {
             </p>
             <Row k="glass-to-glass" v={latency === null ? "no pattern" : ms(latency)} />
             <Row k="startup" v={ms(player.current?.firstFrameAt)} />
+            <p className="break-words">
+              <span className="text-white/60">steps </span>
+              {steps(player.current?.timeline)}
+            </p>
             <Row k="layer" v={stats?.layer ? { f: "1080p (full)", h: "720p" }[stats.layer] ?? stats.layer : "–"} />
             <Row k="video" v={stats?.width ? `${stats.width}×${stats.height} ${stats.codec ?? ""}` : "–"} />
             <Row k="fps" v={stats?.fps?.toFixed(0) ?? "–"} />
@@ -575,6 +598,14 @@ export function ViewerPage() {
       </div>
     </div>
   );
+}
+
+/** Connect steps for the diagnostics panel: page-load offset, then signal / media / track / frame in ms after it. */
+function steps(t: Record<string, number> | undefined): string {
+  if (!t) return "–";
+  const order: [string, string][] = [["signal", "sig"], ["media", "pc"], ["track", "trk"], ["frame", "img"]];
+  const parts = order.filter(([k]) => k in t).map(([k, l]) => `${l} ${t[k]}`);
+  return `+${t.connect ?? 0} ${parts.join(" ")}`;
 }
 
 function Row({ k, v }: { k: string; v: string }) {

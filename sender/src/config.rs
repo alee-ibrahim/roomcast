@@ -264,7 +264,7 @@ impl Config {
         let mut out = Vec::new();
         if short > 800.0 {
             let (hw, hh) = scaled(720.0);
-            out.push(Layer { rid: "h", width: hw, height: hh, kbps: (self.bitrate_kbps * 40 / 100).max(600) });
+            out.push(Layer { rid: "h", width: hw, height: hh, kbps: (self.bitrate_kbps * 20 / 100).max(600) });
         }
         out.push(full);
         out
@@ -393,7 +393,7 @@ mod tests {
         let cfg = Config::parse(&filled()).unwrap();
         let l = cfg.layers(1080, 1920);
         assert_eq!(l.iter().map(|x| x.rid).collect::<Vec<_>>(), vec!["h", "f"]);
-        assert_eq!((l[0].width, l[0].height, l[0].kbps), (720, 1280, 2400));
+        assert_eq!((l[0].width, l[0].height, l[0].kbps), (720, 1280, 1200));
         assert_eq!((l[1].width, l[1].height, l[1].kbps), (1080, 1920, 6000));
         // A 720p source (or smaller) is sent as one layer.
         assert_eq!(cfg.layers(1280, 720).len(), 1);

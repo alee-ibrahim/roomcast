@@ -42,7 +42,7 @@ phones pair with the room's code (in the QR, on the screen) once and keep watchi
 |---|---|
 | Guest Wi-Fi reaches the server on TCP 443 (and 80), **UDP 7882** and **TCP 7881** | client isolation usually blocks only client↔client, but guest VLANs often block the LAN |
 | Room machines reach the server on TCP 443, UDP 7882 / TCP 7881 | WHIP signalling + media |
-| Wi-Fi capacity: ~1–3.5 Mbps per viewer for slides, up to 8 Mbps for video (weak phones drop to the 720p layer, ≤ 3.2 Mbps, automatically) | 30 viewers ≈ 30–105 Mbps of airtime per room (240 Mbps for video) |
+| Wi-Fi capacity: ~1–3.5 Mbps per viewer for slides, up to 8 Mbps for video (weak phones drop to the 720p layer, ≤ 1.6 Mbps, automatically) | 30 viewers ≈ 30–105 Mbps of airtime per room (240 Mbps for video) |
 | Optional: captive portal links to the viewer pages; entrance display shows a Wi-Fi-join QR (`WIFI:T:WPA;S:<ssid>;P:<pass>;;`) | join Wi-Fi, then scan the screen's QR |
 
 ## Cloud mode: a public VPS
