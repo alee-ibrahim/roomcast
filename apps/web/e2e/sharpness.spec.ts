@@ -260,3 +260,58 @@ test("text sharpness at the phone", async ({ browser }) => {
   expect(res.psnr, "text PSNR at the phone").toBeGreaterThanOrEqual(MIN_PSNR);
   expect(res.ssim, "text SSIM at the phone").toBeGreaterThanOrEqual(MIN_SSIM);
 });
+
+/**
+ * Full screen keeps the full layer. Phone with a 1.875 DPR (Samsung "HD+" display setting, 384x854 CSS px): in
+ * landscape full screen the picture box is 720 device px tall, and size-based layer selection used to drop it to
+ * 720p. Checked in the rotated full screen (phone held upright, CSS rotation) and in a real landscape viewport.
+ */
+test("full screen keeps the full layer", async ({ browser }) => {
+  test.skip(!TOKEN, "SEED_DEVICE_TOKEN is not set");
+  const pub = await startPublisher(browser);
+  await new Promise((r) => setTimeout(r, 3000));
+  const results: Record<string, unknown>[] = [];
+  try {
+    for (const [name, viewport] of [
+      ["rotated", { width: 384, height: 854 }],
+      ["landscape", { width: 854, height: 384 }],
+    ] as const) {
+      const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1.875, isMobile: true, hasTouch: true });
+      const viewer = await ctx.newPage();
+      await viewer.goto(`/s/${CHANNEL}?c=${PAIRING}&diag=1`);
+      await viewer.waitForFunction(() => [...document.querySelectorAll("video")].some((e) => e.videoWidth > 0 && !e.paused), null, { timeout: 30_000 });
+      await viewer.mouse.click(5, 200); // show the controls
+      await viewer.locator('[aria-label="Full screen"]').click();
+      await new Promise((r) => setTimeout(r, SETTLE_S * 1000));
+      const got = await viewer.evaluate(() => {
+        const v = [...document.querySelectorAll("video")].find((e) => e.videoWidth > 0 && !e.paused);
+        const stats = (window as unknown as { __roomcast?: { stats?: { layer?: string | null } } }).__roomcast?.stats;
+        const stage = v?.closest<HTMLElement>("[class*='touch-none']");
+        return {
+          width: v?.videoWidth ?? 0,
+          height: v?.videoHeight ?? 0,
+          layer: stats?.layer ?? null,
+          rotated: (stage?.style.transform ?? "").includes("rotate"),
+          box: v ? `${v.clientWidth}x${v.clientHeight}` : null,
+        };
+      });
+      console.log(`full screen ${name}: ${JSON.stringify(got)}`);
+      results.push({ name, ...got });
+      await ctx.close();
+    }
+  } finally {
+    await pub.context().close();
+  }
+  const md = [
+    `\n## Full screen layer (384x854 CSS px at 1.875 DPR)\n`,
+    `| mode | decoded | layer | CSS rotation | box (CSS px) |`,
+    `|---|---|---|---|---|`,
+    ...results.map((r) => `| ${r.name} | ${r.width}x${r.height} | ${r.layer ?? "–"} | ${r.rotated ? "yes" : "no"} | ${r.box} |`),
+  ].join("\n");
+  if (existsSync(`${OUT}/report.md`)) appendFileSync(`${OUT}/report.md`, `\n${md}\n`);
+  for (const r of results) {
+    expect(r.width, `full screen ${r.name}: the phone did not get the full (1080p) layer`).toBe(1920);
+    expect(r.layer, `full screen ${r.name}: layer`).toBe("f");
+  }
+  expect(results.find((r) => r.name === "rotated")?.rotated, "the upright phone should get the CSS-rotated full screen").toBe(true);
+});

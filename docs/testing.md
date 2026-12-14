@@ -54,7 +54,8 @@ bitrates as the sender) and opens the viewer on a phone-sized screen (390×844 a
 frame and compares the text area with the slide drawn in the same browser. It fails unless the phone gets the full
 1080p layer and the text reaches the PSNR / SSIM gate (37.5 dB / 0.99 by default, about 2 dB under what CI measures; `SHARPNESS_MIN_PSNR`,
 `SHARPNESS_MIN_SSIM`); the crops are in
-the artifact (`sharpness-decoded.png`, `sharpness-reference.png`).
+the artifact (`sharpness-decoded.png`, `sharpness-reference.png`). A second test opens the viewer in full screen on a
+384×854 CSS px phone at 1.875 DPR, upright (CSS-rotated) and in landscape, and fails unless both get the 1080p layer.
 
 The report (`report.md`, `report.json`, stack logs) is the `latency-report` artifact and the job summary.
 
