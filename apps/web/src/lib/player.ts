@@ -23,6 +23,14 @@ export interface ViewerIce {
  * in landscape full screen on a phone with a 1.875 DPR (Samsung HD+ setting, 384 px tall) that box is 720 px tall, so
  * full screen got the 720p layer. Text needs the full layer even when the screen is near 720 px (a 1080p picture
  * scaled down stays sharper than the 720p encode). A hidden tab pauses the video (what adaptiveStream did).
+ *
+ * Two peer connections (LiveKit's subscriber PC, offered by the server), not the client's default single PC: in single
+ * PC mode the viewer offers 3 audio + 3 video receive slots; the relay has no audio codec enabled, so it rejects the
+ * audio m-lines, including the first one, the BUNDLE tag. When the source is subscribed, WebKit (Safari, every
+ * iPhone browser) recycles that rejected first m-line for the new video transceiver and offers it as the new BUNDLE
+ * tag with new ICE credentials: a new transport. LiveKit takes it as an ICE restart and keeps its old DTLS session,
+ * so WebKit's DTLS handshake on the new transport never completes: ICE connected, DTLS "connecting" forever, no
+ * picture. Chromium keeps the existing transport, which is why only Apple devices failed.
  */
 export class RoomPlayer {
   readonly room: Room;
@@ -40,7 +48,7 @@ export class RoomPlayer {
   constructor(videos: [HTMLVideoElement, HTMLVideoElement], onChange: () => void) {
     this.#videos = videos;
     this.#onChange = onChange;
-    this.room = new Room({ adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true });
+    this.room = new Room({ adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true, singlePeerConnection: false });
     document.addEventListener("visibilitychange", this.#onVisibility);
     const kick = () => void this.#ensure();
     this.room

@@ -59,5 +59,10 @@ the artifact (`sharpness-decoded.png`, `sharpness-reference.png`). A second test
 
 The report (`report.md`, `report.json`, stack logs) is the `latency-report` artifact and the job summary.
 
+`.github/workflows/webkit.yml` runs the viewer in Playwright WebKit (the Safari engine; every iPhone browser is
+WebKit): a Chromium page publishes over WHIP and `apps/web/e2e/webkit.spec.ts` fails unless the WebKit viewer
+plays the picture. LiveKit advertises the runner's own address there (`NODE_IP`), as WebKit does not use loopback
+ICE candidates.
+
 The CI publisher uses the browser's software encoder, so CI measures relay + network + player behaviour; the
 hardware-encode path is covered by the manual test above.
