@@ -6,6 +6,7 @@ import {
   Room,
   RoomEvent,
   Track,
+  VideoQuality,
 } from "livekit-client";
 
 /**
@@ -81,6 +82,8 @@ export class RoomPlayer {
     this.#pending = want;
     try {
       const track = await this.#subscribe(pub, 15_000);
+      // Ask for the top layer explicitly (without adaptiveStream nothing else tells the SFU what we want).
+      pub.setVideoQuality(VideoQuality.HIGH);
       if (this.#want !== want) {
         pub.setSubscribed(false);
         return;
