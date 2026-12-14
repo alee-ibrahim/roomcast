@@ -302,7 +302,8 @@ fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shar
         std::thread::sleep(Duration::from_millis(100));
         if last_check.elapsed() >= Duration::from_secs(1) {
             last_check = Instant::now();
-            if let Some(reason) = needs_restart(&gpu, &capture, &staging_slot, probe.as_ref(), &mut black_since, shared) {
+            if let Some(reason) = needs_restart(&gpu, &capture, &staging_slot, probe.as_ref(), &mut black_since, shared)
+            {
                 ended = Some(Restart(reason).into());
                 break;
             }
