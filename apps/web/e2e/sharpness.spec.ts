@@ -12,8 +12,8 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 const CHANNEL = process.env.CHANNEL ?? "hall-pc";
 const TOKEN = process.env.SEED_DEVICE_TOKEN ?? "";
 const OUT = process.env.RESULTS_DIR ?? "latency-results";
-const MIN_PSNR = Number(process.env.SHARPNESS_MIN_PSNR ?? 30);
-const MIN_SSIM = Number(process.env.SHARPNESS_MIN_SSIM ?? 0.9);
+const MIN_PSNR = Number(process.env.SHARPNESS_MIN_PSNR ?? 37.5); // CI measured 39.5 dB (2026-12-14)
+const MIN_SSIM = Number(process.env.SHARPNESS_MIN_SSIM ?? 0.99); // CI measured 0.9956
 const SETTLE_S = Number(process.env.SHARPNESS_SETTLE_SECONDS ?? 12);
 
 /** A PowerPoint-like slide: title bar, body text from 28 px down to 14 px, a table. Runs in the page. */
