@@ -44,6 +44,10 @@ export class RoomPlayer {
   startedAt = performance.now();
   /** Last subscription/track events, newest last (diagnostics: why a layer changed). */
   readonly events: string[] = [];
+  /** Subscribed, but no frame yet since this time (performance.now()); null otherwise. */
+  waitingSince: number | null = null;
+  /** Connect steps (diagnostics): connect = ms after page load; signal, media, track, frame = ms after connect. */
+  timeline: Record<string, number> = {};
 
   constructor(videos: [HTMLVideoElement, HTMLVideoElement], onChange: () => void) {
     this.#videos = videos;
@@ -74,12 +78,28 @@ export class RoomPlayer {
     return this.#current?.identity ?? null;
   }
 
-  async connect(url: string, token: string, ice?: ViewerIce | null) {
+  /**
+   * `relay`: test switch from the link (?relay=udp|tcp): only TURN, and only over that transport (tcp = TURN over
+   * TCP/TLS 443). Tells a network that drops or shapes UDP apart from one that is simply slow.
+   */
+  async connect(url: string, token: string, ice?: ViewerIce | null, relay?: "udp" | "tcp" | null) {
     this.startedAt = performance.now();
+    this.timeline = { connect: Math.round(this.startedAt) };
     setMediaNatIps(ice?.natIps);
     // Our own TURN servers replace LiveKit's defaults; "all" keeps the direct LAN path first.
-    const rtcConfig = ice?.iceServers.length ? { iceServers: ice.iceServers } : undefined;
+    let rtcConfig: RTCConfiguration | undefined = ice?.iceServers.length ? { iceServers: ice.iceServers } : undefined;
+    if (rtcConfig && relay) {
+      const tcp = (u: string) => u.startsWith("turns:") || u.includes("transport=tcp");
+      const iceServers = rtcConfig.iceServers!.flatMap((s) => {
+        const urls = [s.urls].flat().filter((u) => u.startsWith("turn") && tcp(u) === (relay === "tcp"));
+        return urls.length ? [{ ...s, urls }] : [];
+      });
+      rtcConfig = { iceServers, iceTransportPolicy: "relay" };
+      this.#log(`relay only over ${relay}`);
+    }
+    this.room.once(RoomEvent.SignalConnected, () => this.#mark("signal"));
     await this.room.connect(url, token, { autoSubscribe: false, rtcConfig });
+    this.#mark("media");
     await this.#ensure();
   }
 
@@ -116,7 +136,22 @@ export class RoomPlayer {
       const el = this.#videos[target]!;
       track.attach(el);
       el.muted = this.#videos[this.#active]!.muted;
-      await firstFrame(el, 10_000);
+      // Wait for the first frame as long as this subscription stands. On a weak link (mobile data through TURN) the
+      // first keyframe can take far longer than any fixed timeout; giving up left the frames playing into a hidden
+      // element with nothing to retry until the next room event, so the page sat on "Connecting…" for good.
+      this.waitingSince = performance.now();
+      this.#mark("track");
+      for (;;) {
+        try {
+          await firstFrame(el, 5_000);
+          break;
+        } catch {
+          if (this.#want !== want || !pub.isSubscribed || (this.room.state as string) === "disconnected") throw new Error("gone");
+          this.#log("still waiting for the first frame");
+        }
+      }
+      this.waitingSince = null;
+      if (this.firstFrameAt === null) this.#mark("frame");
       const old = this.#current;
       this.#current = { identity: want, pub, track };
       this.#active = target;
@@ -127,10 +162,16 @@ export class RoomPlayer {
       }
       this.#onChange();
     } catch {
-      // try again on the next event / state update
+      // try again on the next event / state update, and on a timer in case no event comes
+      this.waitingSince = null;
+      window.setTimeout(() => void this.#ensure(), 2_000);
     } finally {
       this.#pending = null;
     }
+  }
+
+  #mark(step: string) {
+    if (!(step in this.timeline)) this.timeline[step] = Math.round(performance.now() - this.startedAt);
   }
 
   #subscribe(pub: RemoteTrackPublication, timeoutMs: number): Promise<RemoteVideoTrack> {

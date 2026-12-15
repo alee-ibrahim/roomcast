@@ -75,8 +75,8 @@ a black slide is left alone after that one restart). A resolution change restart
 
 ## Quality and load
 
-Two simulcast layers: the full picture (up to 1920 on the long side, 6 Mbps mean / 8 Mbps peak) and 720p (2.4 / 3.2
-Mbps, 40 % of `bitrate_kbps`). Nothing smaller: below 720p screen text is unreadable. A source of 720p or less is sent as one layer, and
+Two simulcast layers: the full picture (up to 1920 on the long side, 6 Mbps mean / 8 Mbps peak) and 720p (1.2 / 1.6
+Mbps, 20 % of `bitrate_kbps`, so a phone on mobile data or Cloudflare TURN with ~2 Mbps still gets a picture). Nothing smaller: below 720p screen text is unreadable. A source of 720p or less is sent as one layer, and
 `simulcast = false` always sends one.
 
 Sharp text: peak-constrained VBR (the bitrate is a ceiling; a static slide converges to sharp text and then needs
