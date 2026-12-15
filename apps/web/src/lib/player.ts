@@ -48,6 +48,8 @@ export class RoomPlayer {
   waitingSince: number | null = null;
   /** The track waiting for its first frame (diagnostics / fallback decisions). */
   #waitingTrack: RemoteVideoTrack | null = null;
+  /** Last media path seen for that track: kept when the pair drops out of the stats (ICE consent lost). */
+  #waitingRoute: "direct" | "relay" | null = null;
   /** Connect steps (diagnostics): connect = ms after page load; signal, media, track, frame = ms after connect. */
   timeline: Record<string, number> = {};
 
@@ -143,6 +145,7 @@ export class RoomPlayer {
       // element with nothing to retry until the next room event, so the page sat on "Connecting…" for good.
       this.waitingSince = performance.now();
       this.#waitingTrack = track;
+      this.#waitingRoute = null;
       this.#mark("track");
       for (;;) {
         try {
@@ -179,14 +182,16 @@ export class RoomPlayer {
     const track = this.#waitingTrack;
     if (!track) return null;
     const report = await track.getRTCStatsReport().catch(() => undefined);
-    if (!report) return null;
+    if (!report) return this.#waitingRoute;
     let local: string | null = null;
     report.forEach((s: Record<string, unknown>) => {
       if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded" && typeof s.localCandidateId === "string") {
         local = s.localCandidateId;
       }
     });
-    return routeOf(report, local);
+    const route = routeOf(report, local);
+    if (route) this.#waitingRoute = route;
+    return route ?? this.#waitingRoute;
   }
 
   #mark(step: string) {
