@@ -46,6 +46,8 @@ export class RoomPlayer {
   readonly events: string[] = [];
   /** Subscribed, but no frame yet since this time (performance.now()); null otherwise. */
   waitingSince: number | null = null;
+  /** The track waiting for its first frame (diagnostics / fallback decisions). */
+  #waitingTrack: RemoteVideoTrack | null = null;
   /** Connect steps (diagnostics): connect = ms after page load; signal, media, track, frame = ms after connect. */
   timeline: Record<string, number> = {};
 
@@ -140,6 +142,7 @@ export class RoomPlayer {
       // first keyframe can take far longer than any fixed timeout; giving up left the frames playing into a hidden
       // element with nothing to retry until the next room event, so the page sat on "Connecting…" for good.
       this.waitingSince = performance.now();
+      this.#waitingTrack = track;
       this.#mark("track");
       for (;;) {
         try {
@@ -151,6 +154,7 @@ export class RoomPlayer {
         }
       }
       this.waitingSince = null;
+      this.#waitingTrack = null;
       if (this.firstFrameAt === null) this.#mark("frame");
       const old = this.#current;
       this.#current = { identity: want, pub, track };
@@ -168,6 +172,21 @@ export class RoomPlayer {
     } finally {
       this.#pending = null;
     }
+  }
+
+  /** Media path of the track that is waiting for its first frame (null: unknown yet). */
+  async waitingRoute(): Promise<"direct" | "relay" | null> {
+    const track = this.#waitingTrack;
+    if (!track) return null;
+    const report = await track.getRTCStatsReport().catch(() => undefined);
+    if (!report) return null;
+    let local: string | null = null;
+    report.forEach((s: Record<string, unknown>) => {
+      if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded" && typeof s.localCandidateId === "string") {
+        local = s.localCandidateId;
+      }
+    });
+    return routeOf(report, local);
   }
 
   #mark(step: string) {
