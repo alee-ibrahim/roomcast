@@ -78,12 +78,25 @@ export class RoomPlayer {
     return this.#current?.identity ?? null;
   }
 
-  async connect(url: string, token: string, ice?: ViewerIce | null) {
+  /**
+   * `relay`: test switch from the link (?relay=udp|tcp): only TURN, and only over that transport (tcp = TURN over
+   * TCP/TLS 443). Tells a network that drops or shapes UDP apart from one that is simply slow.
+   */
+  async connect(url: string, token: string, ice?: ViewerIce | null, relay?: "udp" | "tcp" | null) {
     this.startedAt = performance.now();
     this.timeline = { connect: Math.round(this.startedAt) };
     setMediaNatIps(ice?.natIps);
     // Our own TURN servers replace LiveKit's defaults; "all" keeps the direct LAN path first.
-    const rtcConfig = ice?.iceServers.length ? { iceServers: ice.iceServers } : undefined;
+    let rtcConfig: RTCConfiguration | undefined = ice?.iceServers.length ? { iceServers: ice.iceServers } : undefined;
+    if (rtcConfig && relay) {
+      const tcp = (u: string) => u.startsWith("turns:") || u.includes("transport=tcp");
+      const iceServers = rtcConfig.iceServers!.flatMap((s) => {
+        const urls = [s.urls].flat().filter((u) => u.startsWith("turn") && tcp(u) === (relay === "tcp"));
+        return urls.length ? [{ ...s, urls }] : [];
+      });
+      rtcConfig = { iceServers, iceTransportPolicy: "relay" };
+      this.#log(`relay only over ${relay}`);
+    }
     this.room.once(RoomEvent.SignalConnected, () => this.#mark("signal"));
     await this.room.connect(url, token, { autoSubscribe: false, rtcConfig });
     this.#mark("media");

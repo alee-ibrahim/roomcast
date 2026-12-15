@@ -208,7 +208,8 @@ export function ViewerPage() {
         const old = player.current;
         player.current = p;
         old?.disconnect().catch(() => undefined);
-        await p.connect(j.livekitUrl, j.token, j.ice);
+        const relay = params.get("relay");
+        await p.connect(j.livekitUrl, j.token, j.ice, relay === "udp" || relay === "tcp" ? relay : null);
         if (j.identity) p.show(j.identity);
       } catch (e) {
         if (stopped) return;
