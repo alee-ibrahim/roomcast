@@ -6,8 +6,6 @@ pub mod displays;
 pub mod encoder;
 pub mod gpu;
 pub mod metrics;
-pub mod notify;
-pub mod overlay;
 pub mod pipeline;
 pub mod qrwindow;
 pub mod setup;

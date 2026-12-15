@@ -6,7 +6,7 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile,
 };
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW, RegDeleteTreeW};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CreateMutexW, GetCurrentProcess, SetPriorityClass,
@@ -74,6 +74,14 @@ fn startup_dir() -> Option<PathBuf> {
 
 fn shortcut_path() -> Option<PathBuf> {
     startup_dir().map(|d| d.join("roomcast.lnk"))
+}
+
+/// Toast notifications were removed in 0.1.15 (they popped up on the shared screen, i.e. on the LED wall and in the
+/// stream). Removes the AppUserModelId registration older versions created under HKCU.
+pub fn remove_toast_registration() {
+    unsafe {
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\AppUserModelId\\roomcast.sender"));
+    }
 }
 
 /// Start with Windows through a shortcut in the user's Startup folder. (Earlier builds wrote the HKCU Run key;
@@ -160,5 +168,42 @@ pub fn copy_text(text: &str) -> Result<()> {
         })();
         let _ = CloseClipboard();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Registry::{HKEY, KEY_READ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegSetKeyValueW};
+
+    const KEY: PCWSTR = w!("Software\\Classes\\AppUserModelId\\roomcast.sender");
+
+    fn key_exists() -> bool {
+        let mut h = HKEY::default();
+        let ok = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, KEY, None, KEY_READ, &mut h) }.is_ok();
+        if ok {
+            let _ = unsafe { RegCloseKey(h) };
+        }
+        ok
+    }
+
+    #[test]
+    fn toast_registration_from_old_versions_is_removed() {
+        let name: Vec<u16> = "roomcast".encode_utf16().chain(Some(0)).collect();
+        let set = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                KEY,
+                w!("DisplayName"),
+                REG_SZ.0,
+                Some(name.as_ptr().cast()),
+                (name.len() * 2) as u32,
+            )
+        };
+        assert!(set.is_ok(), "set up the old registration");
+        assert!(key_exists());
+        remove_toast_registration();
+        assert!(!key_exists(), "AppUserModelId key removed");
+        remove_toast_registration(); // nothing left: still fine
     }
 }

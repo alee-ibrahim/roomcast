@@ -44,16 +44,16 @@ Left-click the icon: the QR window. Right-click: the menu, top to bottom:
 - **Copy viewer link**;
 - **New link (disconnects everyone)**, **Disconnect everyone (same link)**: everyone stops now and needs the (new)
   link or PIN;
-- **More** ▸ measurement pattern, start with Windows, set up again, config file, log, check for updates; **Quit**.
+- **More** ▸ start with Windows, set up again, config file, log, check for updates; **Quit**.
 
-While sharing: red tray icon and a small **"● LIVE · N watching"** pill in the top corner of the shared area (not part
-of the stream). Without a screen pinned in the admin, a PowerPoint slideshow that starts on another screen is shared
+Nothing is ever drawn on the PC's screen: no on-screen label, no measurement strip, no Windows notifications (the
+shared screen is often an LED wall or a projector, and anything drawn there is seen by the audience and can end up
+in the stream). Status lives only in the tray: the icon colour (red = live, amber = connecting / screen locked /
+reconnecting, grey = not sharing), its tooltip and the status line at the top of the menu ("LIVE · N watching").
+The QR window opens only from **Show QR code…**. Without a screen pinned in the admin, a PowerPoint slideshow that starts on another screen is shared
 instead and the chosen screen again when it ends; a pinned screen wins. **Stop sharing** ends it; phones show
 "Waiting for the screen to be shared" and start again by themselves next time. With auto-start the app shares from
 boot, reconnects forever and needs nobody; Stop sharing still stops it until the next start.
-
-Windows notifications: sharing started / stopped, viewer milestones (first viewer, 10, 25, 50, 100 …), relay
-connection lost (after 10 s) and back, update installed.
 
 ## Several screens
 
