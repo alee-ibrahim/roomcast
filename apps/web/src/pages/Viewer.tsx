@@ -92,27 +92,6 @@ function onMobileData(): boolean {
   return c?.type === "cellular";
 }
 
-const TLS_KEY = "roomcast-relay-tls";
-
-/** UDP relay carried no picture on mobile data on this phone in the last 7 days. */
-function rememberedTls(): boolean {
-  try {
-    const t = Number(localStorage.getItem(TLS_KEY) ?? 0);
-    return Date.now() - t < 7 * 24 * 3600_000;
-  } catch {
-    return false;
-  }
-}
-
-function rememberTls(on: boolean) {
-  try {
-    if (on) localStorage.setItem(TLS_KEY, String(Date.now()));
-    else localStorage.removeItem(TLS_KEY);
-  } catch {
-    // private mode: no memory, the 5 s fallback still applies
-  }
-}
-
 class JoinError extends Error {
   constructor(readonly code: string) {
     super(code);
@@ -159,11 +138,13 @@ export function ViewerPage() {
   const taps = useRef<number[]>([]);
   const joinedRoom = useRef<string | null>(null);
   const [rejoin, setRejoin] = useState(0);
-  // TURN transport: ?relay=udp|tcp from the link, else TLS on mobile data where UDP failed before, else normal ICE.
+  // TURN transport: ?relay=udp|tcp from the link, else TURN over TLS straight away on mobile data (carrier NAT never
+  // allows a direct path there, and TURN over UDP was seen to carry no media: trying it first cost ~8 s), else
+  // normal ICE (direct first, TURN over UDP or TLS as fallback).
   const relayMode = useRef<"udp" | "tcp" | null>(
     params.get("relay") === "udp" || params.get("relay") === "tcp"
       ? (params.get("relay") as "udp" | "tcp")
-      : onMobileData() && rememberedTls()
+      : onMobileData()
         ? "tcp"
         : null,
   );
@@ -313,7 +294,7 @@ export function ViewerPage() {
 
   // 4c. TURN over UDP that carries no picture (seen on mobile data: ICE and DTLS complete, then no media arrives,
   //     while TURN over TLS on 443 plays): after 5 s without a first frame on a relayed path, join again over TLS.
-  //     Remembered for mobile data (navigator.connection, where the browser has it) so the next visit starts on TLS.
+  //     Phones that say they are on mobile data start on TLS anyway (relayMode); this covers the rest.
   useEffect(() => {
     if (phase !== "connecting" && phase !== "loading") return;
     if (relayMode.current === "tcp" || params.get("relay")) return;
@@ -326,7 +307,6 @@ export function ViewerPage() {
       const route = await p.waitingRoute();
       if (performance.now() - since < 5_000 || route !== "relay" || relayMode.current === "tcp") return;
       relayMode.current = "tcp";
-      if (onMobileData()) rememberTls(true);
       setRejoin((n) => n + 1);
     }, 1000);
     return () => window.clearInterval(t);
