@@ -48,8 +48,8 @@ enrollment key). Details: [docs/sender.md](docs/sender.md).
 
 ## Testing latency
 
-- In the field: tray → *Measurement pattern* on the sender, and open the viewer with `?diag=1` (or triple-tap the
-  video) for glass-to-glass latency, bitrate, loss, jitter and RTT. Guide: [docs/testing.md](docs/testing.md).
+- In the field: open the viewer with `?diag=1` (or triple-tap the video) for startup steps, bitrate, loss, jitter
+  and RTT (the sender draws nothing on screen, so glass-to-glass comes from the CI publisher or a camera check). Guide: [docs/testing.md](docs/testing.md).
 - In CI: `.github/workflows/latency.yml` runs a synthetic simulcast publisher, 3 measuring viewers and up to 97
   LiveKit load-test subscribers against the real stack, with and without `tc netem` impairment, and uploads a report.
 

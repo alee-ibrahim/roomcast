@@ -3,7 +3,7 @@
 use crate::config::Config;
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -143,30 +143,4 @@ pub fn device_action(agent: &ureq::Agent, cfg: &Config, action: &str, body: &ser
         .send_json(body)
         .with_context(|| format!("POST {url}"))?;
     Ok(())
-}
-
-pub fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
-}
-
-/// NTP-style offset to the server clock (ms to add to the local clock); keeps the lowest-RTT of 5 samples.
-pub fn clock_offset(agent: &ureq::Agent, cfg: &Config) -> Option<i64> {
-    #[derive(Deserialize)]
-    struct T {
-        now: i64,
-    }
-    let url = format!("{}/api/time", cfg.server());
-    let mut best: Option<(u128, i64)> = None;
-    for _ in 0..5 {
-        let t0 = now_ms();
-        let start = Instant::now();
-        let Ok(mut res) = agent.get(&url).call() else { continue };
-        let rtt = start.elapsed().as_millis();
-        let Ok(t) = res.body_mut().read_json::<T>() else { continue };
-        let offset = t.now - (t0 + (rtt as i64) / 2);
-        if best.is_none_or(|(r, _)| rtt < r) {
-            best = Some((rtt, offset));
-        }
-    }
-    best.map(|(_, o)| o)
 }

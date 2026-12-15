@@ -17,8 +17,8 @@
 
 1. Server running (local mode), machines added; the wall PC with "Start sharing automatically" on, the laptop in the
    same room.
-2. On the sharing machine: tray → **Measurement pattern**. A thin black/white strip appears at the bottom-left of the
-   captured area; it encodes the server-synced clock every frame.
+2. The Windows sender draws nothing on the screen (no measurement strip since 0.1.15), so glass-to-glass needs a
+   source that shows the timing strip itself: the CI publisher (below), or a camera cross-check (step 5).
 3. On 2–3 phones (iPhone Safari, Android Chrome) on the venue Wi-Fi: scan the PC's QR, then add `?diag=1` to the
    address (or triple-tap the video). The diagnostics panel shows **glass-to-glass**, the simulcast **layer**,
    startup, fps, bitrate, RTT, jitter, jitter buffer, loss, freezes and reconnects. The admin machine page shows the same
@@ -33,7 +33,6 @@
    - Task Manager on both machines: CPU, GPU "Video Encode" engine, and Resolume's own fps counter.
 5. Cross-check with a camera: film the wall and a phone together next to a millisecond stopwatch on the wall (or the
    measurement strip); compare frame by frame. This catches clock-sync errors in the built-in estimate.
-6. Turn the measurement pattern off before the event.
 
 ## Automated test (CI)
 
