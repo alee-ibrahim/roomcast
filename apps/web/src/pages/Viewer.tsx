@@ -320,8 +320,11 @@ export function ViewerPage() {
     const t = window.setInterval(async () => {
       const p = player.current;
       const since = p?.waitingSince;
-      if (!p || since == null || performance.now() - since < 5_000) return;
-      if ((await p.waitingRoute()) !== "relay" || relayMode.current === "tcp") return;
+      if (!p || since == null) return;
+      // Sample the route every second while waiting: the pair can drop out of the stats (ICE consent lost) before
+      // the 5 s mark, and the player keeps the last route it saw.
+      const route = await p.waitingRoute();
+      if (performance.now() - since < 5_000 || route !== "relay" || relayMode.current === "tcp") return;
       relayMode.current = "tcp";
       if (onMobileData()) rememberTls(true);
       setRejoin((n) => n + 1);
