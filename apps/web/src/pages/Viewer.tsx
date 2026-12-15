@@ -86,6 +86,33 @@ function issueOf(e: unknown): Issue {
   return "server";
 }
 
+/** Mobile data, where the browser says so (Chrome on Android; Safari has no navigator.connection). */
+function onMobileData(): boolean {
+  const c = (navigator as Navigator & { connection?: { type?: string } }).connection;
+  return c?.type === "cellular";
+}
+
+const TLS_KEY = "roomcast-relay-tls";
+
+/** UDP relay carried no picture on mobile data on this phone in the last 7 days. */
+function rememberedTls(): boolean {
+  try {
+    const t = Number(localStorage.getItem(TLS_KEY) ?? 0);
+    return Date.now() - t < 7 * 24 * 3600_000;
+  } catch {
+    return false;
+  }
+}
+
+function rememberTls(on: boolean) {
+  try {
+    if (on) localStorage.setItem(TLS_KEY, String(Date.now()));
+    else localStorage.removeItem(TLS_KEY);
+  } catch {
+    // private mode: no memory, the 5 s fallback still applies
+  }
+}
+
 class JoinError extends Error {
   constructor(readonly code: string) {
     super(code);
@@ -132,6 +159,14 @@ export function ViewerPage() {
   const taps = useRef<number[]>([]);
   const joinedRoom = useRef<string | null>(null);
   const [rejoin, setRejoin] = useState(0);
+  // TURN transport: ?relay=udp|tcp from the link, else TLS on mobile data where UDP failed before, else normal ICE.
+  const relayMode = useRef<"udp" | "tcp" | null>(
+    params.get("relay") === "udp" || params.get("relay") === "tcp"
+      ? (params.get("relay") as "udp" | "tcp")
+      : onMobileData() && rememberedTls()
+        ? "tcp"
+        : null,
+  );
   // Pairing: the code in the link (/s/<slug>/<code>, or ?c= from older links) is tried once; a wrong one shows up
   // in the code form, which is otherwise only a fallback (cookie cleared, link typed without the code).
   const qrTried = useRef(false);
@@ -208,8 +243,7 @@ export function ViewerPage() {
         const old = player.current;
         player.current = p;
         old?.disconnect().catch(() => undefined);
-        const relay = params.get("relay");
-        await p.connect(j.livekitUrl, j.token, j.ice, relay === "udp" || relay === "tcp" ? relay : null);
+        await p.connect(j.livekitUrl, j.token, j.ice, relayMode.current);
         if (j.identity) p.show(j.identity);
       } catch (e) {
         if (stopped) return;
@@ -276,6 +310,24 @@ export function ViewerPage() {
   useEffect(() => {
     void syncClock().then((c) => (clockOffset.current = c.offsetMs));
   }, []);
+
+  // 4c. TURN over UDP that carries no picture (seen on mobile data: ICE and DTLS complete, then no media arrives,
+  //     while TURN over TLS on 443 plays): after 5 s without a first frame on a relayed path, join again over TLS.
+  //     Remembered for mobile data (navigator.connection, where the browser has it) so the next visit starts on TLS.
+  useEffect(() => {
+    if (phase !== "connecting" && phase !== "loading") return;
+    if (relayMode.current === "tcp" || params.get("relay")) return;
+    const t = window.setInterval(async () => {
+      const p = player.current;
+      const since = p?.waitingSince;
+      if (!p || since == null || performance.now() - since < 5_000) return;
+      if ((await p.waitingRoute()) !== "relay" || relayMode.current === "tcp") return;
+      relayMode.current = "tcp";
+      if (onMobileData()) rememberTls(true);
+      setRejoin((n) => n + 1);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [phase, params]);
 
   // 4b. Subscribed but no picture for a while (weak link: the first keyframe is slow to get through).
   const [weak, setWeak] = useState(false);
@@ -570,7 +622,7 @@ export function ViewerPage() {
             <Row k="video" v={stats?.width ? `${stats.width}×${stats.height} ${stats.codec ?? ""}` : "–"} />
             <Row k="fps" v={stats?.fps?.toFixed(0) ?? "–"} />
             <Row k="bitrate" v={kbps(stats?.kbps)} />
-            <Row k="route" v={stats?.route ?? "–"} />
+            <Row k="route" v={`${stats?.route ?? "–"}${relayMode.current ? ` · TURN ${relayMode.current === "tcp" ? "TLS" : "UDP"} only` : ""}`} />
             <Row k="rtt" v={ms(stats?.rttMs)} />
             <Row k="jitter" v={ms(stats?.jitterMs)} />
             <Row k="jitter buffer" v={ms(stats?.jitterBufferMs)} />
