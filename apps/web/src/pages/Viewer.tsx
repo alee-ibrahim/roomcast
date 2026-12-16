@@ -224,7 +224,7 @@ export function ViewerPage() {
         const old = player.current;
         player.current = p;
         old?.disconnect().catch(() => undefined);
-        await p.connect(j.livekitUrl, j.token, j.ice, relayMode.current);
+        await p.connect(j.livekitUrl, j.token, j.ice, relayMode.current, !!params.get("relay"));
         if (j.identity) p.show(j.identity);
       } catch (e) {
         if (stopped) return;
@@ -605,7 +605,10 @@ export function ViewerPage() {
             <Row k="video" v={stats?.width ? `${stats.width}×${stats.height} ${stats.codec ?? ""}` : "–"} />
             <Row k="fps" v={stats?.fps?.toFixed(0) ?? "–"} />
             <Row k="bitrate" v={kbps(stats?.kbps)} />
-            <Row k="route" v={`${stats?.route ?? "–"}${relayMode.current ? ` · TURN ${relayMode.current === "tcp" ? "TLS" : "UDP"} only` : ""}`} />
+            <Row
+              k="route"
+              v={`${stats?.route ?? "–"}${relayMode.current ? ` · TURN ${relayMode.current === "tcp" ? "TLS" : "UDP"}${params.get("relay") ? " only" : ""}` : ""}`}
+            />
             <Row k="rtt" v={ms(stats?.rttMs)} />
             <Row k="jitter" v={ms(stats?.jitterMs)} />
             <Row k="jitter buffer" v={ms(stats?.jitterBufferMs)} />
