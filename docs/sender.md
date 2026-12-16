@@ -97,7 +97,7 @@ the admin (machine page → Health).
 Long-running kiosks: the process opts out of Windows power throttling (EcoQoS), which Windows applies to processes
 without a visible window, and its capture, encode and network threads run at normal priority (the process stays below
 normal). A watchdog compares what the encoders hand to the network side with what is actually sent; when a layer falls
-more than 2 s behind it requests fresh keyframes and the tray tooltip says "catching up", and after 10 s behind it
+more than 2 s behind it requests fresh keyframes once and the tray tooltip says "catching up", and if the backlog is still growing 10 s later it
 publishes again with an empty queue (logged as "send backlog").
 
 ## Updates

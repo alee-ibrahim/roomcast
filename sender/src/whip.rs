@@ -92,9 +92,18 @@ const BACKLOG_BEHIND_S: f64 = 2.0;
 /// Behind for this long: give up on the queue and publish again (a new session starts with an empty queue).
 const BACKLOG_REPUBLISH: Duration = Duration::from_secs(10);
 
-/// Estimates a layer's send backlog from what was written to str0m and what str0m reports as sent (RTCP egress
-/// stats, every second). Sent bytes include RTP headers and retransmissions, so sending at least as much as was
-/// written counts as keeping up; anything written beyond what was sent accumulates as backlog until it is sent.
+/// Slack for the accounting difference between what we write (Annex-B frames with start codes) and what str0m counts
+/// as sent (RTP payload bytes: start codes stripped, FU-A headers added): a few % plus a constant per second. Without
+/// it the tiny constant difference added up over ~25 min into a fake backlog (0.1.17 republished every 25.4 min).
+const BACKLOG_SLACK_RATIO: f64 = 1.03;
+const BACKLOG_SLACK_BPS: f64 = 2_000.0;
+/// The backlog in seconds is measured against at least this send rate (bytes/s): a nearly idle layer (static picture)
+/// must not turn a few kB of rounding into "minutes behind".
+const BACKLOG_MIN_RATE: f64 = 50_000.0;
+
+/// Estimates a layer's send backlog from what was written to str0m and what str0m reports as sent (egress stats,
+/// every second). A layer that keeps up sends about what it writes; anything written beyond that (plus slack)
+/// accumulates as backlog until it is sent.
 #[derive(Debug, Default)]
 pub struct Backlog {
     last_written: u64,
@@ -107,15 +116,17 @@ pub struct Backlog {
 impl Backlog {
     /// Feeds cumulative bytes written / sent; returns the backlog in seconds of sending at the recent rate.
     pub fn update(&mut self, written: u64, sent: u64, at: Instant) -> f64 {
+        // A counter that went backwards (new stream) restarts the accounting instead of counting as a jump.
+        if written < self.last_written || sent < self.last_sent {
+            *self = Self::default();
+        }
         let dw = written.saturating_sub(self.last_written) as f64;
         let ds = sent.saturating_sub(self.last_sent) as f64;
         if let Some(prev) = self.last_at {
             let dt = at.saturating_duration_since(prev).as_secs_f64().max(0.001);
             let r = ds / dt;
             self.rate = if self.rate == 0.0 { r } else { self.rate * 0.7 + r * 0.3 };
-            // Sent bytes carry RTP headers (and retransmissions) on top of what was written, so a layer that keeps
-            // up sends at least as much as it writes and the excess stays at 0.
-            self.excess = (self.excess + dw - ds).max(0.0);
+            self.excess = (self.excess + dw - ds * BACKLOG_SLACK_RATIO - BACKLOG_SLACK_BPS * dt).max(0.0);
         }
         self.last_written = written;
         self.last_sent = sent;
@@ -123,11 +134,16 @@ impl Backlog {
         self.seconds()
     }
 
+    /// Bytes written but not sent (beyond the slack).
+    pub fn bytes(&self) -> f64 {
+        self.excess
+    }
+
     pub fn seconds(&self) -> f64 {
         if self.excess < 64_000.0 {
             return 0.0; // under ~half a 1080p keyframe: normal pacing of a burst
         }
-        self.excess / self.rate.max(1.0)
+        self.excess / self.rate.max(BACKLOG_MIN_RATE)
     }
 }
 
@@ -249,7 +265,7 @@ fn run(
     // Send-backlog watchdog, per layer: bytes written to str0m vs bytes it reports sent.
     let mut written = vec![0u64; rids.len().max(1)];
     let mut backlog: Vec<Backlog> = (0..rids.len().max(1)).map(|_| Backlog::default()).collect();
-    let mut behind_since: Option<Instant> = None;
+    let mut behind_since: Option<(Instant, f64)> = None;
     loop {
         if stop.load(Ordering::Relaxed) {
             rtc.disconnect();
@@ -311,16 +327,25 @@ fn run(
                             backlog[i].update(written[i], st.bytes, st.timestamp);
                         }
                         let worst = backlog.iter().map(Backlog::seconds).fold(0.0, f64::max);
+                        let queued: f64 = backlog.iter().map(Backlog::bytes).sum();
                         if worst > BACKLOG_BEHIND_S {
-                            let since = *behind_since.get_or_insert_with(|| {
-                                tracing::warn!("send backlog {worst:.1} s: catching up (keyframes requested)");
-                                Instant::now()
+                            let (since, queued_then) = *behind_since.get_or_insert_with(|| {
+                                tracing::warn!(
+                                    "send backlog {worst:.1} s ({:.0} kB; written {written:?}, sent {} on layer {i:?}): \
+                                     catching up (keyframes requested)",
+                                    queued / 1000.0,
+                                    st.bytes
+                                );
+                                // Once per episode: a keyframe every second would undo the long-GOP text quality.
+                                request_all();
+                                (Instant::now(), queued)
                             });
                             catching_up.store(true, Ordering::Relaxed);
-                            request_all();
-                            if since.elapsed() > BACKLOG_REPUBLISH {
+                            // Publish again only for a real, still-growing backlog: a queue that keeps up again (or
+                            // an accounting blip) drains while the keyframes go out.
+                            if since.elapsed() > BACKLOG_REPUBLISH && queued > queued_then {
                                 bail!(
-                                    "send backlog {worst:.1} s for {} s: publishing again",
+                                    "send backlog {worst:.1} s, still growing after {} s: publishing again",
                                     BACKLOG_REPUBLISH.as_secs()
                                 );
                             }
@@ -411,5 +436,34 @@ mod backlog_tests {
             b.update(w, sent, t0 + Duration::from_secs(s));
         }
         assert_eq!(b.seconds(), 0.0);
+    }
+
+    #[test]
+    fn accounting_difference_never_adds_up_to_a_backlog() {
+        // 0.1.17 on a kiosk: what str0m counts as sent (RTP payload) is a little less than what is written (Annex-B
+        // start codes), here 1 kB/s on a 150 kB/s layer, and an almost idle layer (static picture). Two hours.
+        let t0 = Instant::now();
+        let (mut busy, mut idle) = (Backlog::default(), Backlog::default());
+        let (mut wb, mut sb, mut wi, mut si) = (0u64, 0u64, 0u64, 0u64);
+        for s in 0..7200u64 {
+            let at = t0 + Duration::from_secs(s);
+            wb += 150_000;
+            sb += 149_000;
+            wi += 140;
+            si += 100;
+            assert_eq!(busy.update(wb, sb, at), 0.0, "busy layer at {s} s");
+            assert_eq!(idle.update(wi, si, at), 0.0, "idle layer at {s} s");
+        }
+    }
+
+    #[test]
+    fn counters_going_backwards_restart_the_accounting() {
+        let t0 = Instant::now();
+        let mut b = Backlog::default();
+        b.update(5_000_000, 5_000_000, t0);
+        b.update(10_000_000, 10_000_000, t0 + Duration::from_secs(1));
+        // New stream: counters start again from 0.
+        assert_eq!(b.update(100_000, 100_000, t0 + Duration::from_secs(2)), 0.0);
+        assert_eq!(b.update(200_000, 200_000, t0 + Duration::from_secs(3)), 0.0);
     }
 }
