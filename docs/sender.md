@@ -94,6 +94,12 @@ ask for layers by their screen's device pixels, so a phone normally gets the ful
 reduced GPU priority, frames never leave the GPU, and it reports CPU %, GPU Video Encode %, encode time and layers to
 the admin (machine page → Health).
 
+Long-running kiosks: the process opts out of Windows power throttling (EcoQoS), which Windows applies to processes
+without a visible window, and its capture, encode and network threads run at normal priority (the process stays below
+normal). A watchdog compares what the encoders hand to the network side with what is actually sent; when a layer falls
+more than 2 s behind it requests fresh keyframes and the tray tooltip says "catching up", and after 10 s behind it
+publishes again with an empty queue (logged as "send backlog").
+
 ## Updates
 
 Checked at start and every 6 hours from GitHub Releases (or `update_url`). Each release exe is signed with minisign;

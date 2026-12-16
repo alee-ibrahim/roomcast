@@ -575,6 +575,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     // Since when nobody watches this machine (for applying updates while sharing).
     let mut unwatched_since: Option<Instant> = None;
     let mut last_label = String::new();
+    let mut last_tip = String::new();
     let mut last_color = [0u8; 3];
     let mut ticks: u64 = 0;
     // Connected screens and the slideshow's screen, refreshed every 2 s (hot-plug, slideshow start/end).
@@ -881,11 +882,19 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             _ => String::new(),
         };
         pin_item.set_text(pin_line.replace('&', "&&"));
+        // "Catching up" (the network side fell behind the encoders, see whip.rs) shows in the tooltip only.
+        let catching = stream.is_some() && shared.catching_up.load(Ordering::Relaxed);
+        let tip: String = format!("roomcast · {label}{}\n{pin_line}", if catching { " · catching up" } else { "" })
+            .chars()
+            .take(120)
+            .collect();
+        if tip != last_tip {
+            let _ = tray.set_tooltip(Some(tip.clone()));
+            last_tip = tip;
+        }
         if label != last_label || color != last_color {
             status_item.set_text(&label);
             status_item.set_icon(glyph(Glyph::Dot(color)));
-            let tip: String = format!("roomcast · {label}\n{pin_line}").chars().take(120).collect();
-            let _ = tray.set_tooltip(Some(tip));
             last_label = label;
         }
         if color != last_color {

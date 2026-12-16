@@ -61,6 +61,8 @@ pub struct Shared {
     pub display: Mutex<Option<String>>,
     /// The black-picture watchdog restarted capture once in the current black spell (not again until a picture).
     pub black_restarted: AtomicBool,
+    /// The network side is behind the encoders (send backlog); shown in the tray tooltip.
+    pub catching_up: AtomicBool,
 }
 
 impl Shared {
@@ -76,6 +78,7 @@ impl Shared {
             layers: Mutex::new(Vec::new()),
             display: Mutex::new(None),
             black_restarted: AtomicBool::new(false),
+            catching_up: AtomicBool::new(false),
         })
     }
     fn set(&self, s: Status) {
@@ -109,6 +112,7 @@ pub fn run(cfg: Config, target: Target, shared: Arc<Shared>, stop: Arc<AtomicBoo
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
+    super::system::media_thread();
     let agent = crate::api::agent();
     let mut backoff = Duration::from_secs(1);
     while !stop.load(Ordering::Relaxed) {
@@ -309,6 +313,7 @@ fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shar
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
+            super::system::media_thread();
             run_layer(job, slot)
         })?);
     }
@@ -327,6 +332,7 @@ fn session(cfg: &Config, target: &Target, agent: &ureq::Agent, shared: &Arc<Shar
                 break;
             }
         }
+        shared.catching_up.store(publisher.catching_up.load(Ordering::Relaxed), Ordering::Relaxed);
         let connected = publisher.connected.load(Ordering::Relaxed);
         if connected != was_connected {
             shared.set(if connected { Status::Streaming } else { Status::Connecting });
