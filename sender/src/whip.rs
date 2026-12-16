@@ -93,8 +93,8 @@ const BACKLOG_BEHIND_S: f64 = 2.0;
 const BACKLOG_REPUBLISH: Duration = Duration::from_secs(10);
 
 /// Estimates a layer's send backlog from what was written to str0m and what str0m reports as sent (RTCP egress
-/// stats, every second). Sent bytes include RTP headers and retransmissions, so up to 6 % more sent than written
-/// counts as keeping up; anything written beyond that accumulates as backlog until it is sent.
+/// stats, every second). Sent bytes include RTP headers and retransmissions, so sending at least as much as was
+/// written counts as keeping up; anything written beyond what was sent accumulates as backlog until it is sent.
 #[derive(Debug, Default)]
 pub struct Backlog {
     last_written: u64,
@@ -113,7 +113,9 @@ impl Backlog {
             let dt = at.saturating_duration_since(prev).as_secs_f64().max(0.001);
             let r = ds / dt;
             self.rate = if self.rate == 0.0 { r } else { self.rate * 0.7 + r * 0.3 };
-            self.excess = (self.excess + dw - ds / 1.06).max(0.0);
+            // Sent bytes carry RTP headers (and retransmissions) on top of what was written, so a layer that keeps
+            // up sends at least as much as it writes and the excess stays at 0.
+            self.excess = (self.excess + dw - ds).max(0.0);
         }
         self.last_written = written;
         self.last_sent = sent;
