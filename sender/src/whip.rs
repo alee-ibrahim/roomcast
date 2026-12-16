@@ -54,6 +54,8 @@ impl FrameSink {
 pub struct Publisher {
     pub sink: FrameSink,
     pub connected: Arc<AtomicBool>,
+    /// The network side is behind the encoders (send backlog, see [`Backlog`]).
+    pub catching_up: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<Result<()>>>,
 }
@@ -83,6 +85,51 @@ static CRYPTO: Once = Once::new();
 
 /// How long a connected relay may stay completely silent before the session is torn down and re-established.
 const RELAY_SILENCE: Duration = Duration::from_secs(10);
+
+/// Send backlog (seconds of media written to the pacer but not yet sent) that counts as "behind": keyframes are
+/// requested so viewers get a fresh picture as soon as the queue drains.
+const BACKLOG_BEHIND_S: f64 = 2.0;
+/// Behind for this long: give up on the queue and publish again (a new session starts with an empty queue).
+const BACKLOG_REPUBLISH: Duration = Duration::from_secs(10);
+
+/// Estimates a layer's send backlog from what was written to str0m and what str0m reports as sent (RTCP egress
+/// stats, every second). Sent bytes include RTP headers and retransmissions, so sending at least as much as was
+/// written counts as keeping up; anything written beyond what was sent accumulates as backlog until it is sent.
+#[derive(Debug, Default)]
+pub struct Backlog {
+    last_written: u64,
+    last_sent: u64,
+    last_at: Option<Instant>,
+    excess: f64,
+    rate: f64,
+}
+
+impl Backlog {
+    /// Feeds cumulative bytes written / sent; returns the backlog in seconds of sending at the recent rate.
+    pub fn update(&mut self, written: u64, sent: u64, at: Instant) -> f64 {
+        let dw = written.saturating_sub(self.last_written) as f64;
+        let ds = sent.saturating_sub(self.last_sent) as f64;
+        if let Some(prev) = self.last_at {
+            let dt = at.saturating_duration_since(prev).as_secs_f64().max(0.001);
+            let r = ds / dt;
+            self.rate = if self.rate == 0.0 { r } else { self.rate * 0.7 + r * 0.3 };
+            // Sent bytes carry RTP headers (and retransmissions) on top of what was written, so a layer that keeps
+            // up sends at least as much as it writes and the excess stays at 0.
+            self.excess = (self.excess + dw - ds).max(0.0);
+        }
+        self.last_written = written;
+        self.last_sent = sent;
+        self.last_at = Some(at);
+        self.seconds()
+    }
+
+    pub fn seconds(&self) -> f64 {
+        if self.excess < 64_000.0 {
+            return 0.0; // under ~half a 1080p keyframe: normal pacing of a burst
+        }
+        self.excess / self.rate.max(1.0)
+    }
+}
 
 /// The local address the OS would use to reach `host` (used for our ICE host candidate).
 fn local_ip_towards(server_url: &str) -> Result<IpAddr> {
@@ -128,6 +175,7 @@ pub fn publish(
         .enable_h264(true)
         .enable_bwe(Some(Bitrate::kbps(u64::from(total_kbps.max(1000)) * 3 / 2)))
         .set_send_buffer_video(4000)
+        .set_stats_interval(Some(Duration::from_secs(1)))
         .build(Instant::now());
     rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|e| anyhow!("candidate: {e:?}"))?);
 
@@ -163,16 +211,21 @@ pub fn publish(
         location.map(|l| if l.starts_with("http") { l } else { format!("{}{}", server_url.trim_end_matches('/'), l) });
     let rid_list: Vec<Rid> = rids.iter().map(|r| Rid::from(*r)).collect();
     let use_rid = rids.len() > 1;
+    let catching_up = Arc::new(AtomicBool::new(false));
     let (k, c, s, a, t) = (keyframe_request.clone(), connected.clone(), stop.clone(), agent.clone(), token.to_string());
+    let cu = catching_up.clone();
     let thread = std::thread::Builder::new().name("whip".into()).spawn(move || {
-        let r = run(rtc, socket, mid, rx, &rid_list, use_rid, &k, &c, &s);
+        #[cfg(windows)]
+        crate::win::system::media_thread();
+        let r = run(rtc, socket, mid, rx, &rid_list, use_rid, &k, &c, &s, &cu);
+        cu.store(false, Ordering::Relaxed);
         c.store(false, Ordering::Relaxed);
         if let Some(url) = resource {
             let _ = a.delete(&url).header("authorization", &format!("Bearer {t}")).call();
         }
         r
     })?;
-    Ok(Publisher { sink: FrameSink { tx, keyframe_request }, connected, stop, thread: Some(thread) })
+    Ok(Publisher { sink: FrameSink { tx, keyframe_request }, connected, catching_up, stop, thread: Some(thread) })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -186,12 +239,17 @@ fn run(
     keyframe_request: &[AtomicBool],
     connected: &AtomicBool,
     stop: &AtomicBool,
+    catching_up: &AtomicBool,
 ) -> Result<()> {
     let mut buf = vec![0u8; 2000];
     let local = socket.local_addr()?;
     let started = Instant::now();
     let mut last_rx = Instant::now();
     let request_all = || keyframe_request.iter().for_each(|k| k.store(true, Ordering::Relaxed));
+    // Send-backlog watchdog, per layer: bytes written to str0m vs bytes it reports sent.
+    let mut written = vec![0u64; rids.len().max(1)];
+    let mut backlog: Vec<Backlog> = (0..rids.len().max(1)).map(|_| Backlog::default()).collect();
+    let mut behind_since: Option<Instant> = None;
     loop {
         if stop.load(Ordering::Relaxed) {
             rtc.disconnect();
@@ -219,6 +277,9 @@ fn run(
                         (true, Some(rid)) => writer.rid(*rid),
                         _ => writer,
                     };
+                    if let Some(w) = written.get_mut(frame.layer) {
+                        *w += frame.data.len() as u64;
+                    }
                     writer
                         .write(pt, Instant::now(), MediaTime::from_90khz(frame.rtp_90k), frame.data)
                         .map_err(|e| anyhow!("write: {e:?}"))?;
@@ -243,6 +304,30 @@ fn run(
                     }
                     Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                         bail!("relay connection lost");
+                    }
+                    Event::MediaEgressStats(st) => {
+                        let i = if use_rid { st.rid.and_then(|r| rids.iter().position(|x| *x == r)) } else { Some(0) };
+                        if let Some(i) = i {
+                            backlog[i].update(written[i], st.bytes, st.timestamp);
+                        }
+                        let worst = backlog.iter().map(Backlog::seconds).fold(0.0, f64::max);
+                        if worst > BACKLOG_BEHIND_S {
+                            let since = *behind_since.get_or_insert_with(|| {
+                                tracing::warn!("send backlog {worst:.1} s: catching up (keyframes requested)");
+                                Instant::now()
+                            });
+                            catching_up.store(true, Ordering::Relaxed);
+                            request_all();
+                            if since.elapsed() > BACKLOG_REPUBLISH {
+                                bail!(
+                                    "send backlog {worst:.1} s for {} s: publishing again",
+                                    BACKLOG_REPUBLISH.as_secs()
+                                );
+                            }
+                        } else if worst < BACKLOG_BEHIND_S / 4.0 && behind_since.take().is_some() {
+                            tracing::info!("send backlog cleared");
+                            catching_up.store(false, Ordering::Relaxed);
+                        }
                     }
                     Event::KeyframeRequest(req) => match req.rid.and_then(|r| rids.iter().position(|x| *x == r)) {
                         Some(i) => keyframe_request[i].store(true, Ordering::Relaxed),
@@ -279,5 +364,52 @@ fn run(
             Err(e) => return Err(e.into()),
         };
         rtc.handle_input(input).map_err(|e| anyhow!("rtc input: {e:?}"))?;
+    }
+}
+
+#[cfg(test)]
+mod backlog_tests {
+    use super::Backlog;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn keeping_up_is_no_backlog() {
+        let t0 = Instant::now();
+        let mut b = Backlog::default();
+        // 900 kB/s written, sent with 4 % RTP overhead: never behind.
+        for s in 0..30u64 {
+            let at = t0 + Duration::from_secs(s);
+            assert_eq!(b.update(s * 900_000, s * 936_000, at), 0.0);
+        }
+    }
+
+    #[test]
+    fn sending_slower_than_writing_builds_backlog() {
+        let t0 = Instant::now();
+        let mut b = Backlog::default();
+        // 900 kB/s written, only 300 kB/s sent: about 2 s more backlog every second.
+        let mut secs = 0.0;
+        for s in 0..6u64 {
+            secs = b.update(s * 900_000, s * 300_000, t0 + Duration::from_secs(s));
+        }
+        assert!(secs > 8.0, "{secs}");
+    }
+
+    #[test]
+    fn backlog_drains_when_sending_catches_up() {
+        let t0 = Instant::now();
+        let mut b = Backlog::default();
+        for s in 0..4u64 {
+            b.update(s * 900_000, s * 300_000, t0 + Duration::from_secs(s));
+        }
+        assert!(b.seconds() > 2.0);
+        // Writing stops (encoders idle), the queue goes out at 1 MB/s.
+        let w = 3 * 900_000u64;
+        let mut sent = 3 * 300_000u64;
+        for s in 4..10u64 {
+            sent += 1_000_000;
+            b.update(w, sent, t0 + Duration::from_secs(s));
+        }
+        assert_eq!(b.seconds(), 0.0);
     }
 }
