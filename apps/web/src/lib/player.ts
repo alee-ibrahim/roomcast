@@ -83,10 +83,13 @@ export class RoomPlayer {
   }
 
   /**
-   * `relay`: test switch from the link (?relay=udp|tcp): only TURN, and only over that transport (tcp = TURN over
+   * `relay`: which TURN transport to offer. `onlyRelay` (the ?relay=udp|tcp test switch) also forbids direct paths;
+   * without it (mobile data, the no-picture fallback) direct paths stay allowed and win when reachable (Tailscale,
+   * a phone that reports mobile data while on the venue Wi-Fi), and only the TURN fallback is limited to that
+   * transport. Test switch: only TURN, and only over that transport (tcp = TURN over
    * TCP/TLS 443). Tells a network that drops or shapes UDP apart from one that is simply slow.
    */
-  async connect(url: string, token: string, ice?: ViewerIce | null, relay?: "udp" | "tcp" | null) {
+  async connect(url: string, token: string, ice?: ViewerIce | null, relay?: "udp" | "tcp" | null, onlyRelay = false) {
     this.startedAt = performance.now();
     this.timeline = { connect: Math.round(this.startedAt) };
     setMediaNatIps(ice?.natIps);
@@ -95,11 +98,13 @@ export class RoomPlayer {
     if (rtcConfig && relay) {
       const tcp = (u: string) => u.startsWith("turns:") || u.includes("transport=tcp");
       const iceServers = rtcConfig.iceServers!.flatMap((s) => {
-        const urls = [s.urls].flat().filter((u) => u.startsWith("turn") && tcp(u) === (relay === "tcp"));
+        const urls = [s.urls]
+          .flat()
+          .filter((u) => (u.startsWith("turn") ? tcp(u) === (relay === "tcp") : !onlyRelay && u.startsWith("stun")));
         return urls.length ? [{ ...s, urls }] : [];
       });
-      rtcConfig = { iceServers, iceTransportPolicy: "relay" };
-      this.#log(`relay only over ${relay}`);
+      rtcConfig = onlyRelay ? { iceServers, iceTransportPolicy: "relay" } : { iceServers };
+      this.#log(`${onlyRelay ? "relay only" : "TURN"} over ${relay}`);
     }
     this.room.once(RoomEvent.SignalConnected, () => this.#mark("signal"));
     await this.room.connect(url, token, { autoSubscribe: false, rtcConfig });
