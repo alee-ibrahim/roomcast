@@ -45,7 +45,7 @@ impl CardInfo {
     }
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -262,9 +262,14 @@ pub fn paint(hdc: HDC, w: i32, h: i32, info: &CardInfo) {
                 ring(hdc, px + pw + pad + ring_r, y + pad + pin_h / 2, ring_r, s);
             }
             y += pin_h + pad * 2;
-            if left.is_some() {
+            if let Some(s) = left {
                 y += line_h / 2;
-                y += text(hdc, "The PIN changes every minute", x, y, tw, line_h, FW_NORMAL.0 as i32, ui, MUTED, center);
+                let note = if s > 0 {
+                    format!("Expires in {s} s · a new PIN every minute")
+                } else {
+                    "New PIN…".to_string()
+                };
+                y += text(hdc, &note, x, y, tw, line_h, FW_NORMAL.0 as i32, ui, MUTED, center);
             }
         }
         y - y0
