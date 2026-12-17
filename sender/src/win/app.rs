@@ -274,7 +274,10 @@ fn card_info(d: &DeviceConfig) -> CardInfo {
         .map(|r| r.name.as_str())
         .or(d.publish_into.as_ref().map(|t| t.name.as_str()))
         .unwrap_or(&d.machine.name);
-    CardInfo::new(name, &d.qr.url, d.qr.base.as_deref(), d.qr.code.as_deref())
+    // The code rolls on the minute: server time + seconds left, rounded to that minute (stable between fetches).
+    let changes_at =
+        d.qr.changes_in.filter(|_| d.qr.code.is_some()).map(|s| (d.now + s * 1000 + 30_000) / 60_000 * 60_000);
+    CardInfo::new(name, &d.qr.url, d.qr.base.as_deref(), d.qr.code.as_deref()).with_changes_at(changes_at)
 }
 
 /// Brings the QR window to the front, or opens it.
@@ -334,7 +337,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     // "Share to" ▸ every room; the machine's own room is the default (a visiting laptop can share anywhere).
     let share_to_sub = Submenu::new("Share to", false);
     let qr_item = IconMenuItem::new("Show QR code…", true, glyph(Glyph::Qr), None);
-    let copy_item = IconMenuItem::new("Copy viewer link", false, glyph(Glyph::Copy), None);
+    // The link carries the rolling PIN: good for about 2 minutes.
+    let copy_item = IconMenuItem::new("Copy viewer link (valid 2 min)", false, glyph(Glyph::Copy), None);
     let new_link_item = MenuItem::new("New link (disconnects everyone)", false, None);
     let disconnect_item = MenuItem::new("Disconnect everyone (same link)", false, None);
     let more_sub = Submenu::new("More", true);

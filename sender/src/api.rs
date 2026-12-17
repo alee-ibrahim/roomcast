@@ -42,6 +42,9 @@ pub struct QrInfo {
     /// Pairing code people enter on the link (None when the server has access control off)
     #[serde(default)]
     pub code: Option<String>,
+    /// Seconds until the code changes (it rolls every minute since 0.1.19; None from older servers)
+    #[serde(default, rename = "changesIn")]
+    pub changes_in: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

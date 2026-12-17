@@ -64,6 +64,16 @@ fn toggle_fullscreen(hwnd: HWND) {
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER => {
+            let rolling =
+                STATE.lock().ok().and_then(|s| s.info.as_ref().map(|i| i.changes_at_ms.is_some())).unwrap_or(false);
+            if rolling {
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
+            LRESULT(0)
+        }
         WM_SIZE => {
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -170,6 +180,8 @@ impl QrWindow {
             )
             .ok()?;
             let _ = SetForegroundWindow(hwnd);
+            // Once a second: the countdown ring of the rolling PIN.
+            let _ = SetTimer(Some(hwnd), 1, 1000, None);
             Some(Self { hwnd })
         }
     }
