@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
-import { ensurePairingCodes, rotateDueCodes } from "./channels.ts";
+import { ensurePairingSecrets } from "./channels.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, migrate } from "./db.ts";
 import { ViewerIceSource } from "./ice.ts";
@@ -24,16 +24,9 @@ const relay = cfg.DEMO_MEDIA
       ).rows,
     )
   : new LiveKit(cfg);
-await ensurePairingCodes(db);
+await ensurePairingSecrets(db);
 const live = new LiveState(db, relay);
 live.start();
-// Every room: a new pairing code once a day (PAIRING_ROTATE_AT); viewers who are in keep watching.
-const rotate = () =>
-  void rotateDueCodes(cfg, db)
-    .then((n) => n && console.log(`pairing codes rotated: ${n}`))
-    .catch((err: unknown) => console.error("pairing code rotation failed", err));
-rotate();
-setInterval(rotate, 60_000).unref();
 if (cfg.DEMO_MEDIA) {
   // Demo data has no real tray apps or phones: keep the seeded ones looking connected.
   const touch = () =>

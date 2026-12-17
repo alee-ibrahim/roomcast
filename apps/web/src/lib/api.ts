@@ -147,6 +147,9 @@ export interface QrInfo {
   link: string;
   base?: string;
   code: string | null;
+  /** the code rolls every minute: seconds until the next one, and how long a shown code is accepted */
+  changesIn?: number | null;
+  validFor?: number | null;
 }
 
 export interface ViewerSummary {

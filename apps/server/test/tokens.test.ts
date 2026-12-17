@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { PAIRING_RE, newPairingCode, normalizePairingCode } from "../src/channels.ts";
+import { PAIRING_RE, normalizePairingCode } from "../src/channels.ts";
+import { newPairingSecret, rawCode } from "../src/pairing.ts";
 import { RateLimiter } from "../src/context.ts";
 import { Signer } from "../src/tokens.ts";
 
@@ -16,17 +17,17 @@ describe("pairing rate limit", () => {
 });
 
 describe("pairing codes", () => {
-  it("are 6 characters from the unambiguous alphabet", () => {
+  it("are 4 characters from the unambiguous alphabet", () => {
     for (let i = 0; i < 200; i++) {
-      const c = newPairingCode();
+      const c = rawCode(newPairingSecret(), i);
       expect(c).toMatch(PAIRING_RE);
       expect(c).not.toMatch(/[01ILO]/);
     }
   });
 
   it("accept lower case, spaces and dashes; reject characters codes never use", () => {
-    expect(normalizePairingCode(" k7m-2qx ")).toBe("K7M2QX");
-    expect(normalizePairingCode("hoi1ab")).toBe(null); // O/I/1 are not in codes
+    expect(normalizePairingCode(" k7m-2 ")).toBe("K7M2");
+    expect(normalizePairingCode("hoi1")).toBe(null); // O/I/1 are not in codes
     expect(normalizePairingCode("abc")).toBe(null);
   });
 });

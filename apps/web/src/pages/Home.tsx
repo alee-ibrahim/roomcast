@@ -9,10 +9,11 @@ import { Input } from "@/components/ui/input";
 const PIN_CHARS = /[^2-9A-HJKMNP-Z]/g;
 const PIN_LENGTH = 4;
 
-type PinError = "wrong_code" | "busy" | "failed";
+type PinError = "wrong_code" | "code_changed" | "busy" | "failed";
 
 const MESSAGES: Record<PinError, string> = {
   wrong_code: "No screen has this code. Check the code next to the QR on the screen.",
+  code_changed: "That code just changed. Use the new one on the screen.",
   busy: "Too many tries. Wait a minute and try again.",
   failed: "Could not reach the server. Try again.",
 };
@@ -42,7 +43,7 @@ export function HomePage() {
         navigate(`/s/${encodeURIComponent(body.channel.code)}`);
         return;
       }
-      setError(body.error === "wrong_code" || body.error === "busy" ? body.error : "failed");
+      setError(body.error === "wrong_code" || body.error === "code_changed" || body.error === "busy" ? body.error : "failed");
     } catch {
       setError("failed");
     } finally {

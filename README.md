@@ -14,7 +14,7 @@ a quarter to half a second behind. Fixed installs such as an LED-wall PC start s
   screen can take, no transcoding.
 - **App** (`apps/server`, `apps/web`): zero-touch viewer page (`/s/<room>`), rooms (a room's link, QR and PIN; its
   machines share into it, the most recent one is shown), admin for setup and monitoring (rooms, machines, links/QR,
-  versions, health, viewers with quality and latency), daily PINs (or open links), start page PIN entry,
+  versions, health, viewers with quality and latency), PINs that change every minute (or open links), start page PIN entry,
   entrance-display page. Node + Hono, React +
   shadcn/ui, Postgres. One central server for all rooms.
 

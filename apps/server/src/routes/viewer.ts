@@ -9,6 +9,9 @@ import {
   disconnectViewers,
   freeCode,
   normalizePairingCode,
+  pinJustExpired,
+  pinOf,
+  pinValidFor,
   qrInfo,
   roomByCode,
   roomById,
@@ -150,8 +153,10 @@ export function viewerRoutes(deps: Deps) {
     if (!cfg.pairing) return c.json({ ok: true });
     const body = (await c.req.json().catch(() => ({}))) as { code?: unknown };
     const typed = normalizePairingCode(typeof body.code === "string" ? body.code : "");
-    if (!typed || !m.pairing_code || !safeEqual(typed, m.pairing_code)) {
+    if (!typed || !(await pinValidFor(db, m.id, typed))) {
       pairGuard.wrong(ip, m.id);
+      // A code from the minute that just ended: tell them to use the new one on screen.
+      if (typed && (await pinJustExpired(db, typed, m.id))) return c.json({ error: "code_changed" }, 401);
       return c.json({ error: "wrong_code" }, 401);
     }
     await startSession(c, m, ip);
@@ -188,9 +193,10 @@ export function viewerRoutes(deps: Deps) {
     const body = (await c.req.json().catch(() => ({}))) as { code?: unknown };
     const typed = normalizePairingCode(typeof body.code === "string" ? body.code : "");
     const m = typed ? await roomByPin(db, typed) : undefined;
-    if (!typed || !m?.pairing_code || !safeEqual(typed, m.pairing_code)) {
+    if (!typed || !m) {
       pairGuard.wrong(ip, null);
       rootGuard.wrong(ip, ROOT);
+      if (typed && (await pinJustExpired(db, typed))) return c.json({ error: "code_changed" }, 401);
       return c.json({ error: "wrong_code" }, 401);
     }
     await startSession(c, m, ip);
@@ -316,7 +322,7 @@ export function viewerRoutes(deps: Deps) {
     const m = await roomByCode(db, c.req.param("code"));
     const key = c.req.query("k") ?? "";
     if (!m || !m.display_key_hash || sha256(key) !== m.display_key_hash) return c.json({ error: "unauthorized" }, 401);
-    return c.json({ channel: { name: m.name, code: m.code }, ...qrInfo(cfg, m) });
+    return c.json({ channel: { name: m.name, code: m.code }, ...qrInfo(cfg, m, await pinOf(db, m.id)) });
   });
 
   // Self-registration of a tray app with the shared ENROLL_KEY: creates a machine (no auto-start) and its own room,
@@ -376,7 +382,7 @@ export function viewerRoutes(deps: Deps) {
       isLive: live.isShown(m.code),
       viewers: live.watching(m.code),
       // The QR (and pairing code) of the room people watch this machine in.
-      qr: qrRoom ? qrInfo(cfg, qrRoom) : null,
+      qr: qrRoom ? qrInfo(cfg, qrRoom, await pinOf(db, qrRoom.id)) : null,
       now: Date.now(),
       // Screen picked in the admin (stable id from the sender's screen list); null = the sender's config.
       screen: m.screen_id,
@@ -395,8 +401,7 @@ export function viewerRoutes(deps: Deps) {
     return id ? roomById(db, id) : undefined;
   }
 
-  // Tray apps up to 0.1.8 call this when a presenter starts sharing. The PIN no longer changes on Start (printed and
-  // wall QRs stay valid); it rotates daily and on "New link".
+  // Tray apps up to 0.1.8 call this when a presenter starts sharing. Nothing to do: the code rolls every minute.
   app.post("/api/device/session", async (c) => {
     const m = await machineFromRequest(deps, c);
     if (!m) return c.json({ error: "unauthorized" }, 401);
@@ -424,7 +429,7 @@ export function viewerRoutes(deps: Deps) {
     const r = await disconnectViewers(deps, room.id, body.newCode === true && cfg.pairing);
     if (!r) return c.json({ error: "not_found" }, 404);
     await audit(db, `device:${m.name}`, "channel.disconnect_viewers", m.id, { room: room.code, removed: r.removed, newCode: body.newCode === true });
-    return c.json({ removed: r.removed, qr: qrInfo(cfg, r.room) });
+    return c.json({ removed: r.removed, qr: qrInfo(cfg, r.room, await pinOf(db, r.room.id)) });
   });
 
   return app;

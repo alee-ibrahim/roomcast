@@ -73,7 +73,6 @@ describe("config", () => {
   it("defaults to local mode, pairing codes and LiveKit behind /lk", () => {
     const c = loadConfig(base);
     expect(c.pairing).toBe(true);
-    expect(c.PAIRING_ROTATE_AT).toBe("04:00");
     expect(c.livekitPublicUrl).toBe("wss://cast.example.org/lk");
   });
   it("can switch access control off", () => {
@@ -85,8 +84,7 @@ const machine = {
   id: "m",
   code: "k7m2",
   name: "x",
-  pairing_code: "K7M2QX",
-  pairing_rotated_at: null,
+  pairing_secret: "a".repeat(64),
   epoch: 2,
   display_key_hash: null,
   created_at: new Date(0),
@@ -96,7 +94,7 @@ describe("viewer sessions last until disconnected", () => {
   const s = { id: "s", room_id: "m", epoch: 2, created_at: new Date(Date.now() - 300 * 86400_000), revoked_at: null, ip: null, user_agent: null, last_seen_at: null };
   it("stay valid with no time limit, also after a new code (same epoch)", () => {
     expect(sessionValid(machine, s, 2)).toBe(true);
-    expect(sessionValid({ ...machine, pairing_code: "ABCDEF" }, s, 2)).toBe(true);
+    expect(sessionValid({ ...machine, pairing_secret: "b".repeat(64) }, s, 2)).toBe(true);
   });
   it("end when disconnected: revoked, or a new epoch", () => {
     expect(sessionValid(machine, { ...s, revoked_at: new Date() }, 2)).toBe(false);
@@ -107,7 +105,16 @@ describe("viewer sessions last until disconnected", () => {
 
 describe("QR", () => {
   it("carries the pairing code, or is the plain link with access off", () => {
-    expect(qrInfo(loadConfig(base), machine)).toMatchObject({ url: "https://cast.example.org/s/k7m2/K7M2QX", link: "https://cast.example.org/s/k7m2/K7M2QX", base: "https://cast.example.org/s/k7m2", code: "K7M2QX" });
-    expect(qrInfo(loadConfig({ ...base, ACCESS_MODE: "off" }), machine)).toMatchObject({ url: "https://cast.example.org/s/k7m2", code: null });
+    const pins = { codes: new Map([["m", "K7M2"]]), changesAt: 1_800_000_060_000 };
+    expect(qrInfo(loadConfig(base), machine, pins, 1_800_000_015_000)).toMatchObject({
+      url: "https://cast.example.org/s/k7m2/K7M2",
+      link: "https://cast.example.org/s/k7m2/K7M2",
+      base: "https://cast.example.org/s/k7m2",
+      code: "K7M2",
+      rolling: true,
+      changesIn: 45,
+      validFor: 45,
+    });
+    expect(qrInfo(loadConfig({ ...base, ACCESS_MODE: "off" }), machine, pins)).toMatchObject({ url: "https://cast.example.org/s/k7m2", code: null, changesIn: null });
   });
 });

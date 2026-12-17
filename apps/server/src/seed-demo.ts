@@ -45,7 +45,7 @@ for (const [code, name, pin] of rooms) {
   const id = existing?.id ?? randomUUID();
   roomIds.set(code, id);
   if (!existing) {
-    await db.query("insert into rooms (id, code, name, pairing_code, pairing_rotated_at) values ($1, $2, $3, $4, now())", [id, code, name, pin]);
+    await db.query("insert into rooms (id, code, name, pairing_secret) values ($1, $2, $3, $4)", [id, code, name, `demo-${code}-${pin}`]);
   }
 }
 
