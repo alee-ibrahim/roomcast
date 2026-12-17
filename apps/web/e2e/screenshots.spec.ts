@@ -142,8 +142,8 @@ for (const w of WIDTHS) {
     await shot(page, "10-viewers", w);
 
     // Public pages in a fresh context (no admin cookie).
-    // One client address per width (CF-Connecting-IP, trusted by default) so the per-address wrong-code limit (10 a
-    // minute) is not shared by the widths running at once.
+    // One client address per width (CF-Connecting-IP; the CI screenshots stack sets TRUST_PROXY=true) so the
+    // per-address wrong-code limit (10 a minute) is not shared by the widths running at once.
     const ctx = await browser.newContext({
       viewport: { width: w, height: height(w) },
       extraHTTPHeaders: { "cf-connecting-ip": `198.51.100.${w % 250}` },
@@ -153,7 +153,7 @@ for (const w of WIDTHS) {
     await shot(p, "11-home", w);
     // Start page: a wrong PIN shows the error; a right one (press-pc, see seed-demo.ts) pairs and opens the screen.
     await p.getByLabel("Code").fill("AAAA");
-    await p.getByText("No screen has this code").waitFor({ timeout: 20_000 });
+    await p.getByText("No screen has this PIN").waitFor({ timeout: 20_000 });
     await shot(p, "11b-home-wrong-code", w);
     // The code of the minute that just ended: "That code just changed".
     await p.getByLabel("Code").fill("");
@@ -167,7 +167,7 @@ for (const w of WIDTHS) {
     await expect(p.getByRole("link", { name: /admin/i })).toHaveCount(0);
     // Pairing (seeded codes, see seed-demo.ts): no session -> code form; a wrong QR code -> form with the error.
     await p.goto("/s/k7m2");
-    await p.getByText("Enter the code on the screen").waitFor({ timeout: 20_000 });
+    await p.getByText("Enter the PIN on the screen").waitFor({ timeout: 20_000 });
     await shot(p, "12-viewer-code-entry", w);
     await p.goto("/s/k7m2?c=AAAAAA"); // older links: ?c= still pairs
     await p.getByText("That code is not right").waitFor({ timeout: 20_000 });
