@@ -25,7 +25,7 @@ export async function pair(channel: string, code: string): Promise<PairResult> {
 }
 
 const MESSAGES: Record<Exclude<PairResult, "ok">, string> = {
-  wrong_code: "That code is not right. Check the end of the link on the screen.",
+  wrong_code: "That code is not right. Check the PIN on the screen (it changes every minute).",
   code_changed: "That code just changed. Use the new one on the screen (or scan the QR again).",
   busy: "Too many tries. Wait a minute and try again.",
   not_found: "This link does not exist.",
@@ -70,7 +70,9 @@ export function PairForm({
       <KeyRoundIcon className="size-9 text-white/60" />
       <h1 className="text-lg font-semibold text-white">{ended ? "You were disconnected" : "Enter the code on the screen"}</h1>
       <p className="text-sm text-white/60">
-        {ended ? "Scan the QR code on the screen again, or enter the code at the end of its link." : "Scan the QR code on the screen with your camera, or enter the code at the end of its link."}
+        {ended
+          ? "Scan the QR code on the screen again, or enter the PIN shown next to it."
+          : "Scan the QR code on the screen with your camera, or enter the PIN shown next to it. It changes every minute."}
       </p>
       <Input
         aria-label="Code"

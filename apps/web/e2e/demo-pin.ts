@@ -15,3 +15,18 @@ export function demoPin(room: string, now = Date.now()): string {
   for (let i = 0; i < 4; i++) s += ALPHABET[mac.readUInt32BE(i * 4) % ALPHABET.length];
   return s;
 }
+
+/**
+ * demoPin, but only once the current minute has room left: a code is accepted only in its own minute, so a code
+ * computed at :59 would expire before the request lands. Waits until 3–50 s into the minute (never more than ~13 s),
+ * then returns the code (`minutesAgo` = 1: the code that just expired, for the "That code just changed" state).
+ */
+export async function freshPin(room: string, minutesAgo = 0): Promise<string> {
+  if (process.env.PAIRING_CODE) return process.env.PAIRING_CODE;
+  for (;;) {
+    const s = (Date.now() % 60_000) / 1000;
+    if (s >= 3 && s <= 50) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return demoPin(room, Date.now() - minutesAgo * 60_000);
+}

@@ -70,7 +70,7 @@ export function HomePage() {
         <CardHeader className="items-center text-center">
           <img src="/icon.svg" alt="" className="mx-auto mb-1 size-10" />
           <CardTitle className="text-xl">Watch a screen</CardTitle>
-          <CardDescription>Enter the code shown next to the QR on the screen.</CardDescription>
+          <CardDescription>Enter the PIN shown next to the QR on the screen. It changes every minute.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="flex flex-col gap-3">

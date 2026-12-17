@@ -1,4 +1,4 @@
-import { demoPin } from "./demo-pin";
+import { freshPin } from "./demo-pin";
 import { chromium, expect, type Page, test } from "@playwright/test";
 
 /**
@@ -12,7 +12,7 @@ import { chromium, expect, type Page, test } from "@playwright/test";
 
 const CHANNEL = process.env.CHANNEL ?? "hall-pc";
 const TOKEN = process.env.SEED_DEVICE_TOKEN ?? "";
-// (pairing code: demoPin(CHANNEL), computed right before each link is opened; it rolls every minute)
+// (pairing code: freshPin(CHANNEL), computed right before each link is opened; it rolls every minute)
 
 async function startPublisher(baseURL: string): Promise<{ page: Page; close: () => Promise<void> }> {
   const browser = await chromium.launch({ args: ["--disable-features=WebRtcHideLocalIpsWithMdns"] });
@@ -73,7 +73,7 @@ test("WebKit viewer plays the shared screen", async ({ browser, baseURL }) => {
     viewer.on("console", (m) => {
       if (m.type() === "error" || m.type() === "warning") console.log(`[viewer.${m.type()}] ${m.text()}`);
     });
-    await viewer.goto(`/s/${CHANNEL}/${demoPin(CHANNEL)}?diag=1`);
+    await viewer.goto(`/s/${CHANNEL}/${await freshPin(CHANNEL)}?diag=1`);
     const playing = () =>
       viewer.evaluate(() => {
         const v = [...document.querySelectorAll("video")].find((e) => e.videoWidth > 0 && !e.paused);
