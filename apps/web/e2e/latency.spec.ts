@@ -1,3 +1,4 @@
+import { demoPin } from "./demo-pin.ts";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { type Browser, type BrowserContext, type Page, test } from "@playwright/test";
@@ -15,8 +16,7 @@ import { type Browser, type BrowserContext, type Page, test } from "@playwright/
 
 const CHANNEL = process.env.CHANNEL ?? "hall-pc";
 const TOKEN = process.env.SEED_DEVICE_TOKEN ?? "";
-/** hall-pc's pairing code from seed-demo.ts (viewers pair through the QR link, like a scan). */
-const PAIRING = process.env.PAIRING_CODE ?? "7KPH3D";
+// (pairing code: demoPin(CHANNEL), computed right before each link is opened; it rolls every minute)
 const OUT = process.env.RESULTS_DIR ?? "latency-results";
 const MEASURE_S = Number(process.env.MEASURE_SECONDS ?? 25);
 const WARMUP_S = Number(process.env.WARMUP_SECONDS ?? 8);
@@ -229,7 +229,7 @@ test("latency and load", async ({ browser }) => {
       for (let i = 0; i < MEASURING; i++) {
         const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
         const page = await ctx.newPage();
-        await page.goto(`/s/${CHANNEL}/${PAIRING}?diag=1`);
+        await page.goto(`/s/${CHANNEL}/${demoPin(CHANNEL)}?diag=1`);
         viewers.push({ ctx, page });
       }
       await new Promise((r) => setTimeout(r, WARMUP_S * 1000));

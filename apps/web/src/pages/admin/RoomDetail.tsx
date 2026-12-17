@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { AdminShell } from "@/components/admin-shell";
 import { ConfirmDialog, type ConfirmRequest } from "@/components/confirm-dialog";
 import { PageHeader } from "@/components/page-header";
+import { PinCountdown } from "@/components/pin-countdown";
 import { QrCode } from "@/components/qr-code";
 import { Dot, StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -133,7 +134,7 @@ export function RoomDetailPage() {
               <CardDescription>
                 {!r.qr.code
                   ? "Permanent: print it or show it on a screen."
-                  : "Scan the QR or open the link. New PIN every day and on New link; anyone already watching stays on."}
+                  : "The PIN and QR change every minute; a code works for about 2 minutes. Anyone already watching stays on."}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -148,6 +149,9 @@ export function RoomDetailPage() {
                     <span className="font-mono text-2xl font-semibold tracking-[0.25em]" aria-label={`PIN ${r.qr.code.split("").join(" ")}`}>
                       {r.qr.code}
                     </span>
+                    {r.qr.changesIn != null && (
+                      <PinCountdown deadline={q.dataUpdatedAt + r.qr.changesIn * 1000} className="text-muted-foreground" />
+                    )}
                   </div>
                   <p className="text-center text-xs text-muted-foreground">
                     QR not scanning? Open <span className="font-mono break-all">{bare(r.qr.base ?? r.qr.link)}</span> and type the PIN.
@@ -173,7 +177,7 @@ export function RoomDetailPage() {
               )}
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="outline" size="sm" onClick={() => copy(r.qr.link, "Link")}>
-                  <CopyIcon /> Copy link
+                  <CopyIcon /> {r.qr.code ? "Copy link (2 min)" : "Copy link"}
                 </Button>
                 <Button
                   variant="outline"

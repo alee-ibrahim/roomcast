@@ -113,8 +113,8 @@ export interface RoomRow {
   id: string;
   code: string;
   name: string;
-  pairing_code: string | null;
-  pairing_rotated_at: Date | null;
+  /** rolling pairing codes are derived from this (src/pairing.ts); replaced by "New link" */
+  pairing_secret: string | null;
   /** bumped by "Disconnect everyone": older viewer sessions end */
   epoch: number;
   display_key_hash: string | null;

@@ -1,7 +1,19 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
-import { CODE_RE, createRoom, disconnectViewers, freeCode, qrInfo, removeViewers, roomById, rotatePairingCode } from "../channels.ts";
+import {
+  CODE_RE,
+  type Pins,
+  createRoom,
+  disconnectViewers,
+  freeCode,
+  pinOf,
+  pinsNow,
+  qrInfo,
+  removeViewers,
+  roomById,
+  rotatePairingCode,
+} from "../channels.ts";
 import { type AppEnv, type Deps, audit } from "../context.ts";
 import type { MachineRow, RoomRow, ViewerStatsRow } from "../db.ts";
 import { lkRoom, sourceIdentity } from "../livekit.ts";
@@ -115,7 +127,7 @@ export function adminRoutes(deps: Deps) {
   const MACHINES = `select m.*, r.code as room_code, r.name as room_name, s.code as sharing_room_code, s.name as sharing_room_name
                       from machines m left join rooms r on r.id = m.room_id left join rooms s on s.id = m.sharing_room_id`;
 
-  const roomJson = (r: RoomRow, members: { id: string; name: string; code: string; sharing: boolean }[]) => {
+  const roomJson = (r: RoomRow, members: { id: string; name: string; code: string; sharing: boolean }[], pins: Pins) => {
     const ch = live.get(r.code);
     const shown = members.find((m) => m.code === ch?.source);
     return {
@@ -125,7 +137,7 @@ export function adminRoutes(deps: Deps) {
       createdAt: r.created_at,
       hasDisplayKey: Boolean(r.display_key_hash),
       link: `${cfg.PUBLIC_URL}/s/${r.code}`,
-      qr: qrInfo(cfg, r),
+      qr: qrInfo(cfg, r, pins),
       online: ch?.online ?? false,
       viewers: ch?.viewers ?? 0,
       // machine on screen (a member, or a visiting machine sharing into this room)
@@ -142,12 +154,14 @@ export function adminRoutes(deps: Deps) {
         "select id, name, code, room_id, sharing_room_id from machines where revoked_at is null order by name",
       )
     ).rows;
+    const pins = await pinsNow(db);
     return rooms.map((r) =>
       roomJson(
         r,
         members
           .filter((m) => m.room_id === r.id || m.sharing_room_id === r.id)
           .map((m) => ({ id: m.id, name: m.name, code: m.code, sharing: m.sharing_room_id === r.id })),
+        pins,
       ),
     );
   }
@@ -267,12 +281,12 @@ export function adminRoutes(deps: Deps) {
     return c.json({ removed: r.removed });
   });
 
-  // New PIN; viewers who are in keep watching.
+  // New pairing secret: every code handed out so far stops working; viewers who are in keep watching.
   app.post("/rooms/:id/new-code", async (c) => {
     const r = await rotatePairingCode(db, c.req.param("id"));
     if (!r) return c.json({ error: "not_found" }, 404);
     await audit(db, c.get("admin").email, "channel.new_code", null, { room: r.code });
-    return c.json({ qr: qrInfo(cfg, r) });
+    return c.json({ qr: qrInfo(cfg, r, await pinOf(db, r.id)) });
   });
 
   // ---- machines -------------------------------------------------------------------------------------------------
@@ -323,7 +337,7 @@ export function adminRoutes(deps: Deps) {
       : [];
     return c.json({
       ...machineJson(m),
-      qr: room ? qrInfo(cfg, room) : null,
+      qr: room ? qrInfo(cfg, room, await pinOf(db, room.id)) : null,
       viewerList: viewers.map(viewerJson),
       viewerStats: viewerSummary(viewers),
     });
