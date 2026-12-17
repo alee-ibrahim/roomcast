@@ -12,7 +12,7 @@ const PIN_LENGTH = 4;
 type PinError = "wrong_code" | "code_changed" | "busy" | "failed";
 
 const MESSAGES: Record<PinError, string> = {
-  wrong_code: "No screen has this code. Check the code next to the QR on the screen.",
+  wrong_code: "No screen has this PIN. Check the PIN next to the QR on the screen.",
   code_changed: "That code just changed. Use the new one on the screen.",
   busy: "Too many tries. Wait a minute and try again.",
   failed: "Could not reach the server. Try again.",
