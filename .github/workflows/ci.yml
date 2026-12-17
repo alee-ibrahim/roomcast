@@ -74,7 +74,9 @@ jobs:
       ADMIN_PASSWORD: screenshots-password
       SEED_DISPLAY_KEY: display-key-for-screenshots
       DEMO_MEDIA: "true"
-      TRUST_PROXY: "false"
+      # Test stack only: the screenshot spec gives each width its own CF-Connecting-IP (the header Cloudflare sets in
+      # production), so the per-address wrong-PIN limit (10 a minute) is not shared by 7 widths running in parallel.
+      TRUST_PROXY: "true"
     steps:
       - uses: actions/checkout@v7
         with:

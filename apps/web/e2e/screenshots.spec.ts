@@ -142,8 +142,8 @@ for (const w of WIDTHS) {
     await shot(page, "10-viewers", w);
 
     // Public pages in a fresh context (no admin cookie).
-    // One client address per width (CF-Connecting-IP, trusted by default) so the per-address wrong-code limit (10 a
-    // minute) is not shared by the widths running at once.
+    // One client address per width (CF-Connecting-IP; the CI screenshots stack sets TRUST_PROXY=true) so the
+    // per-address wrong-code limit (10 a minute) is not shared by the widths running at once.
     const ctx = await browser.newContext({
       viewport: { width: w, height: height(w) },
       extraHTTPHeaders: { "cf-connecting-ip": `198.51.100.${w % 250}` },
