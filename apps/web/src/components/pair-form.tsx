@@ -68,7 +68,7 @@ export function PairForm({
       className="pointer-events-auto flex w-full max-w-xs flex-col items-center gap-3 text-center select-text"
     >
       <KeyRoundIcon className="size-9 text-white/60" />
-      <h1 className="text-lg font-semibold text-white">{ended ? "You were disconnected" : "Enter the code on the screen"}</h1>
+      <h1 className="text-lg font-semibold text-white">{ended ? "You were disconnected" : "Enter the PIN on the screen"}</h1>
       <p className="text-sm text-white/60">
         {ended
           ? "Scan the QR code on the screen again, or enter the PIN shown next to it."
