@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { type Page, expect, test } from "@playwright/test";
-import { demoPin } from "./demo-pin";
+import { freshPin } from "./demo-pin";
 
 const OUT = process.env.SCREENSHOT_DIR ?? "screenshots";
 const WIDTHS = [360, 390, 412, 768, 1024, 1440, 1920];
@@ -157,11 +157,11 @@ for (const w of WIDTHS) {
     await shot(p, "11b-home-wrong-code", w);
     // The code of the minute that just ended: "That code just changed".
     await p.getByLabel("Code").fill("");
-    await p.getByLabel("Code").fill(demoPin("press-pc", Date.now() - 60_000));
+    await p.getByLabel("Code").fill(await freshPin("press-pc", 1));
     await p.getByText("That code just changed").waitFor({ timeout: 20_000 });
     await shot(p, "11c-home-code-changed", w);
     await p.getByLabel("Code").fill("");
-    await p.getByLabel("Code").fill(demoPin("press-pc").toLowerCase());
+    await p.getByLabel("Code").fill((await freshPin("press-pc")).toLowerCase());
     await p.waitForURL("**/s/press-pc", { timeout: 20_000 });
     expect(new URL(p.url()).pathname).toBe("/s/press-pc");
     await expect(p.getByRole("link", { name: /admin/i })).toHaveCount(0);
@@ -172,15 +172,15 @@ for (const w of WIDTHS) {
     await p.goto("/s/k7m2?c=AAAAAA"); // older links: ?c= still pairs
     await p.getByText("That code is not right").waitFor({ timeout: 20_000 });
     await shot(p, "12b-viewer-wrong-code", w);
-    await p.goto(`/s/k7m2/${demoPin("k7m2", Date.now() - 60_000)}`); // a QR scanned just after the code changed
+    await p.goto(`/s/k7m2/${await freshPin("k7m2", 1)}`); // a QR scanned just after the code changed
     await p.getByText("That code just changed").waitFor({ timeout: 20_000 });
     await shot(p, "12c-viewer-code-changed", w);
-    await p.goto(`/s/w9rd/${demoPin("w9rd")}`);
+    await p.goto(`/s/w9rd/${await freshPin("w9rd")}`);
     await p.waitForTimeout(1500);
     // Paired from the link: the code is gone from the address bar.
     expect(new URL(p.url()).pathname).toBe("/s/w9rd");
     await shot(p, "13-viewer-waiting", w);
-    await p.goto(`/s/hall-pc/${demoPin("hall-pc")}?diag=1`);
+    await p.goto(`/s/hall-pc/${await freshPin("hall-pc")}?diag=1`);
     await p.waitForTimeout(1500);
     await shot(p, "14-viewer-connecting-diagnostics", w);
     // Zoomed in (wheel here; pinch on phones) with the reset pill, then full screen (rotated on upright phones).
