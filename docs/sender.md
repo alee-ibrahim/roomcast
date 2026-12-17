@@ -26,9 +26,10 @@ laptop a presenter brings: while both share, the one that started last is shown,
 shown again. One printed QR per room is enough. A newly set-up PC gets its own room (1 PC = 1 room, no setup). From
 the tray, **Share to** ▸ shares into any room for this session (a visiting laptop needs no admin setup).
 
-The PIN and QR change every minute (the QR window and the tray's PIN line follow, with a countdown); a code works for
-about 2 minutes, so **Copy viewer link** copies a link that is good for about 2 minutes. Phones already watching keep
-watching. **New link** ends every code handed out so far.
+The PIN and QR change every minute and a code works only until its minute ends. The QR window shows the expiry
+(countdown ring, "Expires in 42 s"), the tray's PIN line reads "PIN 7KPH · 42 s", and **Copy viewer link (valid N s)**
+says how long the copied link still works. Phones already watching keep watching. **New link** ends every code handed
+out so far.
 
 ## Tray menu
 

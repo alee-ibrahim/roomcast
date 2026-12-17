@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { AdminShell } from "@/components/admin-shell";
 import { ConfirmDialog, type ConfirmRequest } from "@/components/confirm-dialog";
 import { PageHeader } from "@/components/page-header";
-import { PinCountdown } from "@/components/pin-countdown";
+import { ExpiresIn, PinCountdown, useSecondsLeft } from "@/components/pin-countdown";
 import { QrCode } from "@/components/qr-code";
 import { Dot, StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -134,7 +134,7 @@ export function RoomDetailPage() {
               <CardDescription>
                 {!r.qr.code
                   ? "Permanent: print it or show it on a screen."
-                  : "The PIN and QR change every minute; a code works for about 2 minutes. Anyone already watching stays on."}
+                  : "The PIN and QR change every minute; a code works only until then. Anyone already watching stays on."}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -152,6 +152,9 @@ export function RoomDetailPage() {
                     {r.qr.changesIn != null && (
                       <PinCountdown deadline={q.dataUpdatedAt + r.qr.changesIn * 1000} className="text-muted-foreground" />
                     )}
+                  </div>
+                  <div className="-mt-1 text-center text-xs text-muted-foreground">
+                    {r.qr.changesIn != null && <ExpiresIn deadline={q.dataUpdatedAt + r.qr.changesIn * 1000} />}
                   </div>
                   <p className="text-center text-xs text-muted-foreground">
                     QR not scanning? Open <span className="font-mono break-all">{bare(r.qr.base ?? r.qr.link)}</span> and type the PIN.
@@ -177,7 +180,12 @@ export function RoomDetailPage() {
               )}
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="outline" size="sm" onClick={() => copy(r.qr.link, "Link")}>
-                  <CopyIcon /> {r.qr.code ? "Copy link (2 min)" : "Copy link"}
+                  <CopyIcon />{" "}
+                  {r.qr.code && r.qr.changesIn != null ? (
+                    <CopyLinkLabel deadline={q.dataUpdatedAt + r.qr.changesIn * 1000} />
+                  ) : (
+                    "Copy link"
+                  )}
                 </Button>
                 <Button
                   variant="outline"
@@ -304,4 +312,10 @@ function EditRoomDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** "Copy link (valid 42 s)": the link carries the rolling code, which works until the minute ends. */
+function CopyLinkLabel({ deadline }: { deadline: number }) {
+  const left = useSecondsLeft(deadline) ?? 0;
+  return <span className="tabular-nums">Copy link (valid {left} s)</span>;
 }

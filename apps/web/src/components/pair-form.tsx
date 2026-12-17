@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export type PairResult = "ok" | "wrong_code" | "busy" | "not_found" | "failed";
+export type PairResult = "ok" | "wrong_code" | "code_changed" | "busy" | "not_found" | "failed";
 
 /** Sends a pairing code for a channel; a right code sets the viewer cookie. */
 export async function pair(channel: string, code: string): Promise<PairResult> {
@@ -16,7 +16,9 @@ export async function pair(channel: string, code: string): Promise<PairResult> {
     });
     if (res.ok) return "ok";
     const body = (await res.json().catch(() => ({}))) as { error?: string };
-    return body.error === "wrong_code" || body.error === "busy" || body.error === "not_found" ? body.error : "failed";
+    return body.error === "wrong_code" || body.error === "code_changed" || body.error === "busy" || body.error === "not_found"
+      ? body.error
+      : "failed";
   } catch {
     return "failed";
   }
@@ -24,6 +26,7 @@ export async function pair(channel: string, code: string): Promise<PairResult> {
 
 const MESSAGES: Record<Exclude<PairResult, "ok">, string> = {
   wrong_code: "That code is not right. Check the end of the link on the screen.",
+  code_changed: "That code just changed. Use the new one on the screen (or scan the QR again).",
   busy: "Too many tries. Wait a minute and try again.",
   not_found: "This link does not exist.",
   failed: "Could not reach the server. Try again.",

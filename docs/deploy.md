@@ -59,9 +59,10 @@ last is shown. A newly enrolled PC gets its own room named after it.
 `ACCESS_MODE=pairing` (default): each room has a 4-character code (PIN) shown next to its QR (QR window, entrance
 display, admin). Scanning the QR pairs the phone; or open the link and type the code. A paired phone keeps watching,
 with no time limit, until it is disconnected. The code **rolls every minute** (derived from a per-room secret and the
-minute, so every replica agrees and nothing is stored); a code is accepted in its own minute and the next one (about
-2 minutes, for scanning or typing it late). The QR window, entrance display and admin show the current code with a
-countdown. Viewers who are in keep watching (their cookie, not the code). "New link" replaces the room's secret, so
+minute, so every replica agrees and nothing is stored) and is accepted **only in its own minute**: it dies at the
+minute boundary. Everywhere it is shown (QR window, tray menu, entrance display, admin) the expiry is shown too
+("Expires in 42 s", countdown ring) and the next code appears on time; a phone that sends a code that just expired is
+told "That code just changed, use the new one on the screen". Viewers who are in keep watching (their cookie, not the code). "New link" replaces the room's secret, so
 every code handed out so far stops working. (Until 0.1.18 the PIN changed once a day at `PAIRING_ROTATE_AT`; that
 setting is gone.) The tray menu and the admin have "Disconnect everyone" and "New link (disconnects
 everyone)". `ACCESS_MODE=off`: anyone who can reach the server watches.
@@ -76,11 +77,11 @@ room's code entry for 60 s; and 30 a minute on the start page across all address
 pauses the start page for 60 s. While locked, an address with no wrong code of its own still gets in (QR scans,
 people typing the right PIN), so a guesser spread over many addresses gets at most one try per address per lock.
 
-The math: there are 31^4 = 923,521 PINs and each room has 2 valid ones at any moment (this minute's and the last).
-With N rooms a random guess on the start page hits some room with p = 2N / 923,521 (N = 20: about 1 in 23,000). The global cap allows about 30 guesses a minute (plus one per never-seen address while paused) however
-many addresses are used, so finding any room takes about 923,521 / (30 × 2N) minutes on average: about 770
-minutes (13 h) for N = 20, 5 days for N = 2. On a single room's link the per-room cap gives about 5 days on
-average. A code is only good for 2 minutes and a photo of a screen soon stops working; a lucky hit only lets someone watch what is
+The math: there are 31^4 = 923,521 PINs and each room has 1 valid one at any moment (this minute's).
+With N rooms a random guess on the start page hits some room with p = N / 923,521 (N = 20: about 1 in 46,000). The global cap allows about 30 guesses a minute (plus one per never-seen address while paused) however
+many addresses are used, so finding any room takes about 923,521 / (30 × N) minutes on average: about 1,540
+minutes (1 day) for N = 20, 10 days for N = 2. On a single room's link the per-room cap gives about 11 days on
+average. A code is only good until its minute ends, so a photo of a screen stops working within a minute; a lucky hit only lets someone watch what is
 already on the room's screen; "New link (disconnects everyone)" ends it.
 
 ## Viewers off the venue network (TURN, no inbound ports)

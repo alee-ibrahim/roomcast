@@ -3,7 +3,7 @@ import type { Config } from "./config.ts";
 import type { Db, MachineRow, RoomRow, ViewerSessionRow } from "./db.ts";
 import type { LiveState } from "./live.ts";
 import type { Relay } from "./livekit.ts";
-import { VALID_MS, codesFor, currentPin, newPairingSecret, roomForCode, windowOf } from "./pairing.ts";
+import { codesFor, currentPin, newPairingSecret, roomForCode, roomForExpiredCode, windowOf } from "./pairing.ts";
 
 export const CODE_RE = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 // No 0/o, 1/l/i: easy to read off a screen and to type.
@@ -31,7 +31,7 @@ export const freeCode = (db: Db) => freeIn(db, "machines");
 export const freeRoomCode = (db: Db) => freeIn(db, "rooms");
 
 // Pairing codes: 4 characters, upper case, no 0/O, 1/I/L, rolling every minute (src/pairing.ts). Guessing is held
-// back by the per-address, per-room and global limits in routes/viewer.ts; a code is only good for 2 minutes anyway.
+// back by the per-address, per-room and global limits in routes/viewer.ts; a code is only good until the minute ends.
 export const PAIRING_RE = /^[2-9A-HJKMNP-Z]{4}$/;
 
 /** Every room's id and pairing secret (the input of the rolling codes). */
@@ -61,15 +61,21 @@ export function normalizePairingCode(input: string): string | null {
   return PAIRING_RE.test(c) ? c : null;
 }
 
-/** The room whose code (this minute's or the previous minute's) this is (start page), if any. */
+/** The room whose code (this minute's) this is (start page), if any. */
 export async function roomByPin(db: Db, pin: string, now = Date.now()): Promise<RoomRow | undefined> {
   const id = roomForCode(await pairingRooms(db), pin, now);
   return id ? roomById(db, id) : undefined;
 }
 
-/** Is this a valid code for this room right now (this minute's or the previous minute's)? */
+/** Is this the room's code right now (this minute's)? */
 export async function pinValidFor(db: Db, roomId: string, pin: string, now = Date.now()): Promise<boolean> {
   return roomForCode(await pairingRooms(db), pin, now) === roomId;
+}
+
+/** Was this the code of a room (this room, if given) in the minute that just ended? ("That code just changed".) */
+export async function pinJustExpired(db: Db, pin: string, roomId?: string, now = Date.now()): Promise<boolean> {
+  const id = roomForExpiredCode(await pairingRooms(db), pin, now);
+  return id !== undefined && (roomId === undefined || id === roomId);
 }
 
 export async function roomByCode(db: Db, code: string): Promise<RoomRow | undefined> {
@@ -96,9 +102,9 @@ export async function createRoom(db: Db, name: string, code?: string): Promise<R
 
 /**
  * The link people get (QR, copy link, entrance display). Pairing mode: the room's current code is part of the link,
- * /s/<room>/<code>: opening it pairs at once. The code rolls every minute, so the link is good for about 2 minutes
- * (`validFor` seconds from when it was shown; `changesIn` = seconds until the next code). Displays refresh at
- * `changesAt`. /s/<room>?c=<code> keeps working, and the bare /s/<room> asks for the code. Access off: the plain link.
+ * /s/<room>/<code>: opening it pairs at once. The code rolls every minute and works only until then: `changesIn` =
+ * seconds until it expires, `changesAt` = when (displays show the expiry and fetch the next code then). /s/<room>?c=
+ * keeps working, and the bare /s/<room> asks for the code. Access off: the plain link.
  * `rotating` / `expiresIn` are what tray apps up to 0.1.2 read.
  */
 export function qrInfo(cfg: Config, r: Pick<RoomRow, "id" | "code">, pins: Pins, now = Date.now()) {
@@ -114,7 +120,7 @@ export function qrInfo(cfg: Config, r: Pick<RoomRow, "id" | "code">, pins: Pins,
     rolling: Boolean(code),
     changesAt: code ? new Date(pins.changesAt).toISOString() : null,
     changesIn: code ? changesIn : null,
-    validFor: code ? VALID_MS / 1000 : null,
+    validFor: code ? changesIn : null,
     rotating: Boolean(code),
     expiresIn: code ? changesIn : null,
   };

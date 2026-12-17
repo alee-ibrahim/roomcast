@@ -9,6 +9,7 @@ import {
   disconnectViewers,
   freeCode,
   normalizePairingCode,
+  pinJustExpired,
   pinOf,
   pinValidFor,
   qrInfo,
@@ -154,6 +155,8 @@ export function viewerRoutes(deps: Deps) {
     const typed = normalizePairingCode(typeof body.code === "string" ? body.code : "");
     if (!typed || !(await pinValidFor(db, m.id, typed))) {
       pairGuard.wrong(ip, m.id);
+      // A code from the minute that just ended: tell them to use the new one on screen.
+      if (typed && (await pinJustExpired(db, typed, m.id))) return c.json({ error: "code_changed" }, 401);
       return c.json({ error: "wrong_code" }, 401);
     }
     await startSession(c, m, ip);
@@ -193,6 +196,7 @@ export function viewerRoutes(deps: Deps) {
     if (!typed || !m) {
       pairGuard.wrong(ip, null);
       rootGuard.wrong(ip, ROOT);
+      if (typed && (await pinJustExpired(db, typed))) return c.json({ error: "code_changed" }, 401);
       return c.json({ error: "wrong_code" }, 401);
     }
     await startSession(c, m, ip);

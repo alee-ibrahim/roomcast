@@ -1,7 +1,7 @@
 import { KeyRoundIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router";
-import { PinCountdown } from "@/components/pin-countdown";
+import { ExpiresIn, PinCountdown } from "@/components/pin-countdown";
 import { QrCode } from "@/components/qr-code";
 
 interface DisplayQr {
@@ -17,8 +17,9 @@ interface DisplayQr {
 }
 
 /**
- * Full-screen QR and pairing code for an entrance tablet: /display/<code>#<display key>. The code rolls every minute;
- * the page fetches the new one as soon as it changes (and every 15 s as a safety net), with a countdown ring.
+ * Full-screen QR and pairing code for an entrance tablet: /display/<code>#<display key>. The code rolls every minute
+ * and works only until then: the page shows when it expires (ring + "Expires in N s") and fetches the new one as soon
+ * as it changes (and every 15 s as a safety net).
  */
 export function DisplayPage() {
   const { code: slug = "" } = useParams();
@@ -83,7 +84,10 @@ export function DisplayPage() {
               <p className="font-mono text-5xl font-bold tracking-[0.3em] md:text-7xl">{qr.code}</p>
               {deadline !== null && <PinCountdown deadline={deadline} className="text-neutral-500 md:size-12" />}
             </div>
-            <p className="text-xs text-neutral-500 md:text-sm">The code changes every minute.</p>
+            <p className="text-sm text-neutral-500 md:text-base">
+              {deadline !== null ? <ExpiresIn deadline={deadline} /> : null}
+              {deadline !== null ? " · a new code appears every minute" : "A new code appears every minute"}
+            </p>
           </div>
         ) : (
           qr && <p className="font-mono text-sm break-all text-neutral-500 md:text-base">{qr.link.replace(/^https?:\/\//, "")}</p>

@@ -4,7 +4,7 @@ import { normalizePairingCode } from "../src/channels.ts";
 import { loadConfig } from "../src/config.ts";
 import { type Deps, PairGuard, clientIp } from "../src/context.ts";
 import type { Db } from "../src/db.ts";
-import { WINDOW_MS, codesFor, currentPin, newPairingSecret, rawCode, roomForCode, windowOf } from "../src/pairing.ts";
+import { WINDOW_MS, codesFor, currentPin, newPairingSecret, rawCode, roomForCode, roomForExpiredCode, windowOf } from "../src/pairing.ts";
 import { viewerRoutes } from "../src/routes/viewer.ts";
 import { Signer } from "../src/tokens.ts";
 
@@ -43,11 +43,13 @@ describe("rolling codes (every minute)", () => {
     expect(currentPin(rooms, "a", t0 + 30_000).changesAt).toBe(t0 + 60_000);
   });
 
-  it("are accepted in their minute and the next one, not after", () => {
+  it("are accepted only in their own minute; the previous minute's code is known as just expired", () => {
     const code = currentPin(rooms, "a", t0 + 59_000).code!;
-    expect(roomForCode(rooms, code, t0 + 59_000)).toBe("a");
-    expect(roomForCode(rooms, code, t0 + 60_000 + 59_999)).toBe("a"); // next minute: still accepted
-    expect(roomForCode(rooms, code, t0 + 120_000)).toBeUndefined(); // two minutes on: gone
+    expect(roomForCode(rooms, code, t0)).toBe("a");
+    expect(roomForCode(rooms, code, t0 + 59_999)).toBe("a");
+    expect(roomForCode(rooms, code, t0 + 60_000)).toBeUndefined(); // the next minute: gone
+    expect(roomForExpiredCode(rooms, code, t0 + 60_000)).toBe("a"); // "that code just changed"
+    expect(roomForExpiredCode(rooms, code, t0 + 120_000)).toBeUndefined();
   });
 
   it("differ per room and stop working when the secret is replaced (New link)", () => {
@@ -57,21 +59,19 @@ describe("rolling codes (every minute)", () => {
     expect(roomForCode(renewed, a, t0)).not.toBe("a");
   });
 
-  it("are unique per minute and never point at another room from the previous minute (many rooms)", () => {
+  it("are unique per minute with many rooms, and cheap (one pass per minute, cached)", () => {
     // 3,000 rooms in 923,521 codes: several natural clashes per minute, resolved with variants.
     const many = Array.from({ length: 3000 }, (_, i) => ({ id: `r${String(i).padStart(5, "0")}`, pairing_secret: `secret-${i}` }));
     const w = windowOf(t0);
-    for (let k = 0; k < 3; k++) {
+    const started = performance.now();
+    for (let k = 0; k < 5; k++) {
       const now = codesFor(many, w + k);
-      const before = codesFor(many, w + k - 1);
+      expect(now.size).toBe(many.length);
       expect(new Set(now.values()).size).toBe(many.length);
-      const owner = new Map([...before].map(([room, code]) => [code, room]));
-      for (const [room, code] of now) {
-        const o = owner.get(code);
-        expect(o === undefined || o === room).toBe(true);
-      }
-      for (const [room, code] of now) expect(roomForCode(many, code, (w + k) * WINDOW_MS)).toBe(room);
+      // lookups reuse the minute's assignment
+      for (const [room, code] of [...now].slice(0, 50)) expect(roomForCode(many, code, (w + k) * WINDOW_MS)).toBe(room);
     }
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
 
@@ -175,13 +175,14 @@ describe("POST /api/channels/:code/pair", () => {
     expect((await pair(app, "198.51.100.1", codeNow("m2"))).status).toBe(401);
   });
 
-  it("accepts the previous minute's code, not an older one", async () => {
+  it("refuses the previous minute's code and says it just changed", async () => {
     const app = routes();
     const shown = codeNow("m1");
     vi.setSystemTime(Date.now() + 60_000);
-    expect((await pair(app, "198.51.100.2", shown)).status).toBe(200);
-    vi.setSystemTime(Date.now() + 60_000);
-    expect((await pair(app, "198.51.100.3", shown)).status).toBe(401);
+    const res = await pair(app, "198.51.100.2", shown);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "code_changed" });
+    expect((await pair(app, "198.51.100.2", codeNow("m1"))).status).toBe(200);
   });
 
   it("locks the channel's code entry after 30 wrong codes from different addresses; the QR link still pairs", async () => {

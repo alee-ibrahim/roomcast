@@ -113,7 +113,7 @@ describe("QR", () => {
       code: "K7M2",
       rolling: true,
       changesIn: 45,
-      validFor: 120,
+      validFor: 45,
     });
     expect(qrInfo(loadConfig({ ...base, ACCESS_MODE: "off" }), machine, pins)).toMatchObject({ url: "https://cast.example.org/s/k7m2", code: null, changesIn: null });
   });
