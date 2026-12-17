@@ -274,7 +274,10 @@ fn card_info(d: &DeviceConfig) -> CardInfo {
         .map(|r| r.name.as_str())
         .or(d.publish_into.as_ref().map(|t| t.name.as_str()))
         .unwrap_or(&d.machine.name);
-    CardInfo::new(name, &d.qr.url, d.qr.base.as_deref(), d.qr.code.as_deref())
+    // The code rolls on the minute: server time + seconds left, rounded to that minute (stable between fetches).
+    let changes_at =
+        d.qr.changes_in.filter(|_| d.qr.code.is_some()).map(|s| (d.now + s * 1000 + 30_000) / 60_000 * 60_000);
+    CardInfo::new(name, &d.qr.url, d.qr.base.as_deref(), d.qr.code.as_deref()).with_changes_at(changes_at)
 }
 
 /// Brings the QR window to the front, or opens it.
@@ -334,6 +337,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     // "Share to" ▸ every room; the machine's own room is the default (a visiting laptop can share anywhere).
     let share_to_sub = Submenu::new("Share to", false);
     let qr_item = IconMenuItem::new("Show QR code…", true, glyph(Glyph::Qr), None);
+    // The link carries the rolling PIN: the label says how long it still works ("valid 42 s").
     let copy_item = IconMenuItem::new("Copy viewer link", false, glyph(Glyph::Copy), None);
     let new_link_item = MenuItem::new("New link (disconnects everyone)", false, None);
     let disconnect_item = MenuItem::new("Disconnect everyone (same link)", false, None);
@@ -513,7 +517,16 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                         }
                     }
                 }
-                std::thread::sleep(Duration::from_secs(5));
+                // Every 5 s, and right after the rolling PIN changes (it dies at the minute) so the tray, the QR window
+                // and Copy link show the new one on time.
+                let to_change = remote
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.device.as_ref().and_then(|d| d.qr.changes_in))
+                    .map(|s| Duration::from_millis(s.max(0) as u64 * 1000 + 300));
+                std::thread::sleep(
+                    to_change.unwrap_or(Duration::from_secs(5)).clamp(Duration::from_millis(300), Duration::from_secs(5)),
+                );
             }
         })?;
     }
@@ -576,6 +589,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     let mut unwatched_since: Option<Instant> = None;
     let mut last_label = String::new();
     let mut last_tip = String::new();
+    let mut last_copy_label = String::new();
     let mut last_color = [0u8; 3];
     let mut ticks: u64 = 0;
     // Connected screens and the slideshow's screen, refreshed every 2 s (hot-plug, slideshow start/end).
@@ -871,17 +885,32 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             Some(r) if r.following => format!("{label} · following the slideshow on {}", r.screen.name),
             _ => label,
         };
+        // The rolling PIN dies at the minute: show how long it still works ("PIN 7KPH · 42 s").
+        let left = info.as_ref().and_then(|i| i.seconds_left(super::card::now_ms()));
+        let expiry = match left {
+            Some(0) => " · new PIN…".to_string(),
+            Some(s) => format!(" · {s} s"),
+            None => String::new(),
+        };
         let pin_line = match (&cfg, &info, &remote_error) {
             (None, _, _) => "Click the icon to set up this PC".to_string(),
             (_, Some(i), _) => match (&i.pin, &device.as_ref().and_then(|d| d.publish_into.as_ref())) {
-                (Some(p), None) => format!("PIN {p} · {}", i.short),
-                (Some(p), Some(t)) => format!("PIN {p} · {} ({})", i.short, t.name),
+                (Some(p), None) => format!("PIN {p}{expiry} · {}", i.short),
+                (Some(p), Some(t)) => format!("PIN {p}{expiry} · {} ({})", i.short, t.name),
                 (None, _) => i.short.clone(),
             },
             (_, None, Some(e)) => format!("Server: {}", e.chars().take(60).collect::<String>()),
             _ => String::new(),
         };
         pin_item.set_text(pin_line.replace('&', "&&"));
+        let copy_label = match left {
+            Some(s) if s > 0 => format!("Copy viewer link (valid {s} s)"),
+            _ => "Copy viewer link".to_string(),
+        };
+        if copy_label != last_copy_label {
+            copy_item.set_text(&copy_label);
+            last_copy_label = copy_label;
+        }
         // "Catching up" (the network side fell behind the encoders, see whip.rs) shows in the tooltip only.
         let catching = stream.is_some() && shared.catching_up.load(Ordering::Relaxed);
         let tip: String = format!("roomcast · {label}{}\n{pin_line}", if catching { " · catching up" } else { "" })

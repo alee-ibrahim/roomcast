@@ -16,6 +16,8 @@ pub struct CardInfo {
     pub short: String,
     /// PIN to enter on the short link (None when the server has access control off)
     pub pin: Option<String>,
+    /// When the PIN changes (it rolls every minute), Unix ms; drawn as a countdown ring next to the PIN
+    pub changes_at_ms: Option<i64>,
 }
 
 impl CardInfo {
@@ -28,8 +30,51 @@ impl CardInfo {
             (None, Some(p)) => strip(url.strip_suffix(&format!("/{p}")).unwrap_or(url)),
             (None, None) => strip(url),
         };
-        Self { name: name.to_string(), url: url.to_string(), short, pin: pin.map(str::to_string) }
+        Self { name: name.to_string(), url: url.to_string(), short, pin: pin.map(str::to_string), changes_at_ms: None }
     }
+
+    /// With the time the rolling PIN changes (server time + seconds left), for the countdown ring.
+    pub fn with_changes_at(mut self, changes_at_ms: Option<i64>) -> Self {
+        self.changes_at_ms = changes_at_ms;
+        self
+    }
+
+    /// Seconds until the PIN changes (0..=60), if it rolls.
+    pub fn seconds_left(&self, now_ms: i64) -> Option<i64> {
+        self.changes_at_ms.map(|t| ((t - now_ms + 999) / 1000).clamp(0, 60))
+    }
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Countdown ring: the arc that is left of the minute, clockwise from the top, with the seconds in the middle.
+fn ring(hdc: HDC, cx: i32, cy: i32, r: i32, seconds: i64) {
+    unsafe {
+        let thick = (r / 5).max(2);
+        let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        let track = CreatePen(PS_SOLID, thick, rgb(PIN_BG));
+        let old_pen = SelectObject(hdc, track.into());
+        let _ = Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
+        let frac = seconds as f64 / 60.0;
+        let arc = CreatePen(PS_SOLID, thick, rgb(MUTED));
+        SelectObject(hdc, arc.into());
+        if frac >= 0.999 {
+            let _ = Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
+        } else if frac > 0.0 {
+            SetArcDirection(hdc, AD_CLOCKWISE);
+            let a = frac * std::f64::consts::TAU;
+            let (ex, ey) = (cx + (f64::from(r) * a.sin()) as i32, cy - (f64::from(r) * a.cos()) as i32);
+            let _ = Arc(hdc, cx - r, cy - r, cx + r, cy + r, cx, cy - r, ex, ey);
+        }
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_brush);
+        let _ = DeleteObject(track.into());
+        let _ = DeleteObject(arc.into());
+    }
+    let h = r * 9 / 10;
+    text(hdc, &seconds.to_string(), cx - r, cy - h / 2, r * 2, h, FW_SEMIBOLD.0 as i32, w!("Segoe UI"), MUTED, true);
 }
 
 const BG: u32 = 0x0f172a; // slate-900
@@ -205,11 +250,27 @@ pub fn paint(hdc: HDC, w: i32, h: i32, info: &CardInfo) {
             y += text(hdc, "and enter the PIN", x, y, tw, line_h, FW_NORMAL.0 as i32, ui, MUTED, center);
             y += line_h / 2;
             let pad = pin_h / 4;
-            let pw = tw.min(pin_h * 4);
-            let px = if center { x + (tw - pw) / 2 } else { x };
+            let left = info.seconds_left(now_ms());
+            // Room for the countdown ring right of the PIN box when the PIN rolls.
+            let ring_r = (pin_h + pad * 2) * 4 / 10;
+            let ring_w = if left.is_some() { ring_r * 2 + pad * 2 } else { 0 };
+            let pw = (tw - ring_w).min(pin_h * 4);
+            let px = if center { x + (tw - pw - ring_w) / 2 } else { x };
             round_rect(hdc, RECT { left: px, top: y, right: px + pw, bottom: y + pin_h + pad * 2 }, pin_h / 3, PIN_BG);
             text(hdc, &pin_text, px + pad, y + pad, pw - pad * 2, pin_h, FW_BOLD.0 as i32, mono, FG, true);
+            if let Some(s) = left {
+                ring(hdc, px + pw + pad + ring_r, y + pad + pin_h / 2, ring_r, s);
+            }
             y += pin_h + pad * 2;
+            if let Some(s) = left {
+                y += line_h / 2;
+                let note = if s > 0 {
+                    format!("Expires in {s} s · a new PIN every minute")
+                } else {
+                    "New PIN…".to_string()
+                };
+                y += text(hdc, &note, x, y, tw, line_h, FW_NORMAL.0 as i32, ui, MUTED, center);
+            }
         }
         y - y0
     };
@@ -227,7 +288,8 @@ pub fn paint(hdc: HDC, w: i32, h: i32, info: &CardInfo) {
             + name_h * 16 / 10
             + line_h * 4 / 3
             + link_h
-            + if info.pin.is_some() { link_h * 7 / 10 + line_h * 3 / 2 + pin_h * 3 / 2 } else { 0 };
+            + if info.pin.is_some() { link_h * 7 / 10 + line_h * 3 / 2 + pin_h * 3 / 2 } else { 0 }
+            + if info.changes_at_ms.is_some() { line_h * 3 / 2 } else { 0 };
         draw_text(x0 + qr + gap, (h - est) / 2, tw, false);
     } else {
         let margin = unit / 12;
@@ -236,7 +298,8 @@ pub fn paint(hdc: HDC, w: i32, h: i32, info: &CardInfo) {
             + name_h * 16 / 10
             + line_h * 4 / 3
             + link_h
-            + if info.pin.is_some() { link_h * 7 / 10 + line_h * 3 / 2 + pin_h * 3 / 2 } else { 0 };
+            + if info.pin.is_some() { link_h * 7 / 10 + line_h * 3 / 2 + pin_h * 3 / 2 } else { 0 }
+            + if info.changes_at_ms.is_some() { line_h * 3 / 2 } else { 0 };
         let gap = unit / 14;
         let y0 = ((h - qr - gap - est) / 2).max(margin / 2);
         draw_qr(hdc, &info.url, (w - qr) / 2, y0, qr);
@@ -313,6 +376,18 @@ mod tests {
             Some("https://screen.example.org/s/main-hall"),
             Some("7KPH"),
         )
+        // Rolling PIN: 42 s left on the countdown ring.
+        .with_changes_at(Some(now_ms() + 41_500))
+    }
+
+    #[test]
+    fn seconds_left_on_the_rolling_pin() {
+        let i = CardInfo::new("x", "https://a.example/s/hall/7KPH", None, Some("7KPH")).with_changes_at(Some(60_000));
+        assert_eq!(i.seconds_left(0), Some(60));
+        assert_eq!(i.seconds_left(18_500), Some(42));
+        assert_eq!(i.seconds_left(59_999), Some(1));
+        assert_eq!(i.seconds_left(61_000), Some(0));
+        assert_eq!(CardInfo::new("x", "u", None, Some("7KPH")).seconds_left(0), None);
     }
 
     #[test]
