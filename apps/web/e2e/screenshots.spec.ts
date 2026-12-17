@@ -142,7 +142,12 @@ for (const w of WIDTHS) {
     await shot(page, "10-viewers", w);
 
     // Public pages in a fresh context (no admin cookie).
-    const ctx = await browser.newContext({ viewport: { width: w, height: height(w) } });
+    // One client address per width (CF-Connecting-IP, trusted by default) so the per-address wrong-code limit (10 a
+    // minute) is not shared by the widths running at once.
+    const ctx = await browser.newContext({
+      viewport: { width: w, height: height(w) },
+      extraHTTPHeaders: { "cf-connecting-ip": `198.51.100.${w % 250}` },
+    });
     const p = await ctx.newPage();
     await p.goto("/");
     await shot(p, "11-home", w);
@@ -150,6 +155,11 @@ for (const w of WIDTHS) {
     await p.getByLabel("Code").fill("AAAA");
     await p.getByText("No screen has this code").waitFor({ timeout: 20_000 });
     await shot(p, "11b-home-wrong-code", w);
+    // The code of the minute that just ended: "That code just changed".
+    await p.getByLabel("Code").fill("");
+    await p.getByLabel("Code").fill(demoPin("press-pc", Date.now() - 60_000));
+    await p.getByText("That code just changed").waitFor({ timeout: 20_000 });
+    await shot(p, "11c-home-code-changed", w);
     await p.getByLabel("Code").fill("");
     await p.getByLabel("Code").fill(demoPin("press-pc").toLowerCase());
     await p.waitForURL("**/s/press-pc", { timeout: 20_000 });
@@ -162,6 +172,9 @@ for (const w of WIDTHS) {
     await p.goto("/s/k7m2?c=AAAAAA"); // older links: ?c= still pairs
     await p.getByText("That code is not right").waitFor({ timeout: 20_000 });
     await shot(p, "12b-viewer-wrong-code", w);
+    await p.goto(`/s/k7m2/${demoPin("k7m2", Date.now() - 60_000)}`); // a QR scanned just after the code changed
+    await p.getByText("That code just changed").waitFor({ timeout: 20_000 });
+    await shot(p, "12c-viewer-code-changed", w);
     await p.goto(`/s/w9rd/${demoPin("w9rd")}`);
     await p.waitForTimeout(1500);
     // Paired from the link: the code is gone from the address bar.
