@@ -1,4 +1,4 @@
-import { demoPin } from "./demo-pin.ts";
+import { demoPin } from "./demo-pin";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { type Browser, type BrowserContext, type Page, test } from "@playwright/test";

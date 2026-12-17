@@ -1,4 +1,4 @@
-import { demoPin } from "./demo-pin.ts";
+import { demoPin } from "./demo-pin";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 

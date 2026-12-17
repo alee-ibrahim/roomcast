@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { type Page, expect, test } from "@playwright/test";
-import { demoPin } from "./demo-pin.ts";
+import { demoPin } from "./demo-pin";
 
 const OUT = process.env.SCREENSHOT_DIR ?? "screenshots";
 const WIDTHS = [360, 390, 412, 768, 1024, 1440, 1920];

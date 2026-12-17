@@ -1,4 +1,4 @@
-import { demoPin } from "./demo-pin.ts";
+import { demoPin } from "./demo-pin";
 import { chromium, expect, type Page, test } from "@playwright/test";
 
 /**
