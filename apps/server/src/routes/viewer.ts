@@ -367,14 +367,24 @@ export function viewerRoutes(deps: Deps) {
     const home = m.room_id ? await roomById(db, m.room_id) : undefined;
     const shareTo = m.sharing_room_id ? await roomById(db, m.sharing_room_id) : undefined;
     const qrRoom = shareTo ?? home;
-    const rooms = (await db.query<{ code: string; name: string }>("select code, name from rooms order by name")).rows;
+    const roomRows = (await db.query<{ code: string; name: string }>("select code, name from rooms order by name")).rows;
+    // Who is live in each room, so the tray can ask before taking a room over ("Committee Room 7 is showing
+    // COM-7-HEDY. Take over?") and auto-start can wait instead of taking it.
+    const names = new Map(
+      (await db.query<{ code: string; name: string }>("select code, name from machines where revoked_at is null")).rows.map((x) => [
+        x.code,
+        x.name,
+      ]),
+    );
+    const withLive = (r: { code: string; name: string }) => ({ code: r.code, name: r.name, live: liveIn(live.get(r.code), m.code, names) });
+    const rooms = roomRows.map(withLive);
     return c.json({
       // mode: for tray apps up to 0.1.8 (always-on = auto-start); newer ones read autoStart.
       machine: { name: m.name, code: m.code, mode: m.auto_start ? "auto" : "presenter" },
       autoStart: m.auto_start,
       // The machine's own room, the room it shares to now (null = its own) and every room (tray "Share to").
-      room: home ? { code: home.code, name: home.name } : null,
-      shareRoom: shareTo && shareTo.id !== home?.id ? { code: shareTo.code, name: shareTo.name } : null,
+      room: home ? withLive(home) : null,
+      shareRoom: shareTo && shareTo.id !== home?.id ? withLive(shareTo) : null,
       rooms,
       // Tray apps up to 0.1.8 show this as "also takes over"; rooms replace takeover.
       publishInto: null,
@@ -472,4 +482,17 @@ async function relayResponse(res: Response): Promise<Response> {
   headers.set("cache-control", "no-store");
   const body = res.status === 204 ? null : await res.arrayBuffer();
   return new Response(body, { status: res.status, headers });
+}
+
+/**
+ * The device live in a room right now (the one on screen), for a tray's takeover question: its name, and whether it is
+ * the asking machine itself (no question then). Null when nothing is live.
+ */
+export function liveIn(
+  ch: Pick<ChannelLive, "online" | "source"> | undefined,
+  self: string,
+  names: Map<string, string>,
+): { machine: string; code: string; self: boolean } | null {
+  if (!ch?.online || !ch.source) return null;
+  return { machine: names.get(ch.source) ?? ch.source, code: ch.source, self: ch.source === self };
 }

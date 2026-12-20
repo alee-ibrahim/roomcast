@@ -10,6 +10,7 @@ mod config;
 mod h264;
 mod pattern;
 mod screens;
+mod takeover;
 mod updater;
 mod whip;
 #[cfg(windows)]

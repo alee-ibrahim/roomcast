@@ -60,11 +60,23 @@ pub struct UpdatePolicy {
     pub window: Option<String>,
 }
 
-/// A room (servers 0.1.9+): its link code and name.
+/// A room (servers 0.1.9+): its link code and name, and who is live in it (servers 0.1.20+).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RoomRef {
     pub code: String,
     pub name: String,
+    #[serde(default)]
+    pub live: Option<LiveRef>,
+}
+
+/// The device on screen in a room.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LiveRef {
+    /// Its name (the PC name)
+    pub machine: String,
+    /// It is this machine
+    #[serde(default, rename = "self")]
+    pub is_self: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
