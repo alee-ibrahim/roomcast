@@ -16,6 +16,7 @@ use super::{setup, system};
 use crate::api::{self, DeviceConfig, VERSION};
 use crate::config::{self, Config};
 use crate::screens::{self, Choice, Screen};
+use crate::takeover;
 use crate::updater::{self, Staged};
 use anyhow::{Result, anyhow};
 use std::path::Path;
@@ -29,8 +30,10 @@ use tray_icon::menu::{
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_FULL, MFStartup};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MSG, PostQuitMessage, SetTimer, TranslateMessage, WM_TIMER,
+    DispatchMessageW, GetMessageW, IDOK, MB_ICONQUESTION, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW,
+    PostQuitMessage, SetTimer, TranslateMessage, WM_TIMER,
 };
+use windows::core::HSTRING;
 
 #[derive(Default)]
 struct Remote {
@@ -578,6 +581,9 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     }
     // Room to share to (code); None = the machine's own room. The submenu lists the rooms the server sends.
     let mut share_to: Option<String> = None;
+    // A person just asked for this share (Start, a screen or window, Share to): ask before taking a room another
+    // device is live in. Auto-start and update resumes never ask; they wait until the room is free.
+    let mut user_asked = false;
     let mut share_to_items: Vec<(CheckMenuItem, Option<String>)> = Vec::new();
     let mut listed_rooms: Vec<(String, String)> = Vec::new();
     // "Start sharing automatically" clicked in the tray: honoured until the server's setting catches up.
@@ -664,6 +670,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 }
             } else if id == *start_item.id() {
                 share = Some(Share::Default);
+                user_asked = true;
             } else if id == *auto_start_item.id() {
                 let want = !auto_start;
                 auto_start = want;
@@ -674,6 +681,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 }
             } else if let Some((_, code)) = share_to_items.iter().find(|(item, _)| *item.id() == id) {
                 share_to = code.clone();
+                user_asked = true;
                 if let Ok(mut g) = share_to_shared.lock() {
                     *g = share_to.clone();
                 }
@@ -725,6 +733,7 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
                 share_items.iter().chain(window_items.iter()).find(|(item, _)| *item.id() == id)
             {
                 share = Some(Share::Pick(t.clone()));
+                user_asked = true;
             }
         }
 
@@ -834,7 +843,48 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             item.set_checked(*code == share_to);
         }
 
-        if stream.as_ref().map(|s| (&s.target, &s.room)) != wanted.as_ref().map(|t| (t, &share_to)) {
+        // About to start publishing into a room (nothing streaming yet, or a different room): is another device live
+        // there? Ask the person who clicked; auto-start waits. Switching screens in the same room needs no question.
+        let mut hold = false;
+        if wanted.is_some() && stream.as_ref().map(|s| &s.room) != Some(&share_to) {
+            let target = device.as_ref().and_then(|d| takeover::target_room(d, share_to.as_deref()));
+            match takeover::decide(target, device.is_some(), user_asked) {
+                takeover::Takeover::Go => {}
+                takeover::Takeover::Wait => hold = true,
+                takeover::Takeover::Ask { room, machine } => {
+                    let text = format!(
+                        "{room} is showing {machine}.\n\nTake over? People watching will see this PC instead.\n\n\
+                         OK = take over    Cancel = leave {machine} on screen"
+                    );
+                    let ok = unsafe {
+                        MessageBoxW(
+                            None,
+                            &HSTRING::from(text),
+                            &HSTRING::from("roomcast"),
+                            MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+                        )
+                    } == IDOK;
+                    tracing::info!("takeover of {room} from {machine}: {}", if ok { "confirmed" } else { "cancelled" });
+                    if !ok {
+                        hold = true;
+                        // Cancel: keep what was there. Sharing elsewhere: stay in that room; not sharing: stay off.
+                        match &stream {
+                            Some(s) => {
+                                share_to = s.room.clone();
+                                if let Ok(mut g) = share_to_shared.lock() {
+                                    *g = share_to.clone();
+                                }
+                            }
+                            None => share = None,
+                        }
+                    }
+                }
+            }
+            if !hold {
+                user_asked = false;
+            }
+        }
+        if !hold && stream.as_ref().map(|s| (&s.target, &s.room)) != wanted.as_ref().map(|t| (t, &share_to)) {
             stop_stream(stream.take());
             if let (Some(c), Some(t)) = (&cfg, wanted.clone()) {
                 stream = Some(start_stream(&Config { share_room: share_to.clone(), ..c.clone() }, t, &shared));

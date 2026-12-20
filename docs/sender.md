@@ -26,6 +26,12 @@ laptop a presenter brings: while both share, the one that started last is shown,
 shown again. One printed QR per room is enough. A newly set-up PC gets its own room (1 PC = 1 room, no setup). From
 the tray, **Share to** ▸ shares into any room for this session (a visiting laptop needs no admin setup).
 
+Taking over: when you Start sharing, pick a screen or window, or choose **Share to** ▸ and another device is already
+live in that room, the tray asks first ("Committee Room 7 is showing COM-7-HEDY. Take over?", OK / Cancel); Cancel
+leaves the other device on screen. No question in an empty room or when the live device is this PC (switching screens).
+"Start sharing automatically when Windows starts" never takes a room over: it waits until the room is free. A
+confirmed takeover works as before: the device that started last is shown.
+
 The PIN and QR change every minute and a code works only until its minute ends. The QR window shows the expiry
 (countdown ring, "Expires in 42 s"), the tray's PIN line reads "PIN 7KPH · 42 s", and **Copy viewer link (valid N s)**
 says how long the copied link still works. Phones already watching keep watching. **New link** ends every code handed

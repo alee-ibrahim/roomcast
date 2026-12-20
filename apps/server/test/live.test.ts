@@ -3,6 +3,7 @@ import { randomCode, qrInfo, sessionValid } from "../src/channels.ts";
 import { loadConfig } from "../src/config.ts";
 import { computeChannels } from "../src/live.ts";
 import { type LkRoomPresence, summarize } from "../src/livekit.ts";
+import { liveIn } from "../src/routes/viewer.ts";
 
 const rooms = [
   { id: "1", code: "hall", epoch: 1 },
@@ -116,5 +117,21 @@ describe("QR", () => {
       validFor: 45,
     });
     expect(qrInfo(loadConfig({ ...base, ACCESS_MODE: "off" }), machine, pins)).toMatchObject({ url: "https://cast.example.org/s/k7m2", code: null, changesIn: null });
+  });
+});
+
+describe("who is live in a room (tray takeover question)", () => {
+  const names = new Map([
+    ["com7", "COM-7-HEDY"],
+    ["lap7", "COM7-LAP"],
+  ]);
+  it("names the device on screen and says whether it is the asking machine", () => {
+    expect(liveIn({ online: true, source: "com7" }, "lap7", names)).toEqual({ machine: "COM-7-HEDY", code: "com7", self: false });
+    expect(liveIn({ online: true, source: "lap7" }, "lap7", names)).toEqual({ machine: "COM7-LAP", code: "lap7", self: true });
+  });
+  it("is null when nothing is live", () => {
+    expect(liveIn(undefined, "lap7", names)).toBeNull();
+    expect(liveIn({ online: false, source: "com7" }, "lap7", names)).toBeNull();
+    expect(liveIn({ online: true, source: null }, "lap7", names)).toBeNull();
   });
 });
