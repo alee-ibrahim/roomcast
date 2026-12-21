@@ -163,6 +163,15 @@ export class RoomPlayer {
       }
       this.waitingSince = null;
       this.#waitingTrack = null;
+      // The room switched to another source while this one was loading (a takeover right after a switch): do not show
+      // it at all, so the picture changes once, to the latest source, instead of flicking through each one.
+      if (this.#want !== want) {
+        track.detach(el);
+        if (this.#current?.pub !== pub) pub.setSubscribed(false);
+        this.#log(`dropped ${want} (now ${this.#want})`);
+        window.setTimeout(() => void this.#ensure(), 0);
+        return;
+      }
       if (this.firstFrameAt === null) this.#mark("frame");
       const old = this.#current;
       this.#current = { identity: want, pub, track };

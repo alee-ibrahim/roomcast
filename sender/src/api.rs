@@ -69,6 +69,12 @@ pub struct RoomRef {
     pub live: Option<LiveRef>,
 }
 
+/// The device that took this machine's room over.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Displaced {
+    pub machine: String,
+}
+
 /// The device on screen in a room.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct LiveRef {
@@ -100,6 +106,9 @@ pub struct DeviceConfig {
     /// On screen in some room
     #[serde(rename = "isLive")]
     pub is_live: bool,
+    /// Another device took the room over while this one still publishes into it (servers 0.1.21+)
+    #[serde(default, rename = "displacedBy")]
+    pub displaced_by: Option<Displaced>,
     pub viewers: u64,
     pub qr: QrInfo,
     pub now: i64,

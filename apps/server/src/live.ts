@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { Db } from "./db.ts";
-import { type LkRoomPresence, type Relay, lkRoom } from "./livekit.ts";
+import { type LkRoomPresence, type Publisher, type Relay, lkRoom } from "./livekit.ts";
 
 /** What a room (/s/<code>) shows right now. */
 export interface ChannelLive {
@@ -25,15 +25,30 @@ export interface RoomInput {
 }
 
 /**
- * Picks what each room shows: the machine that most recently started sharing into it (others stay connected and take
- * over again when it stops), or nothing.
+ * Picks what each room shows: the machine that most recently started sharing into it, or nothing. "Most recently"
+ * is the server's own record of when each machine's publish was accepted (`publishedAt`, ms; the same on every
+ * replica), then LiveKit's join time (whole seconds), then the code: a strict order, so the choice cannot flip
+ * between two live publishers from one poll to the next.
  */
-export function computeChannels(rooms: RoomInput[], presence: Map<string, LkRoomPresence>): Map<string, ChannelLive> {
+export function computeChannels(
+  rooms: RoomInput[],
+  presence: Map<string, LkRoomPresence>,
+  publishedAt: Map<string, number> = new Map(),
+): Map<string, ChannelLive> {
   const out = new Map<string, ChannelLive>();
+  const started = (x: { code: string; joinedAt: number }) => publishedAt.get(x.code) ?? x.joinedAt * 1000;
   for (const r of rooms) {
     const room = lkRoom(r.code);
     const p = presence.get(room);
-    const pubs = [...(p?.publishers ?? [])].sort((a, b) => b.joinedAt - a.joinedAt);
+    // One entry per machine (LiveKit can briefly list two participants for one identity while a session is replaced).
+    const byCode = new Map<string, Publisher>();
+    for (const x of p?.publishers ?? []) {
+      const seen = byCode.get(x.code);
+      if (!seen || x.joinedAt > seen.joinedAt) byCode.set(x.code, x);
+    }
+    const pubs = [...byCode.values()].sort(
+      (a, b) => started(b) - started(a) || b.joinedAt - a.joinedAt || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0),
+    );
     const shown = pubs[0] ?? null;
     out.set(r.code, {
       code: r.code,
@@ -107,6 +122,13 @@ export class LiveState extends EventEmitter {
     this.#running = true;
     try {
       const rooms = (await this.db.query<RoomInput>("select id, code, epoch from rooms order by name")).rows;
+      const publishedAt = new Map(
+        (
+          await this.db.query<{ code: string; published_at: Date | null }>(
+            "select code, published_at from machines where revoked_at is null and published_at is not null",
+          )
+        ).rows.map((x) => [x.code, new Date(x.published_at!).getTime()]),
+      );
       let presence = new Map<string, LkRoomPresence>();
       try {
         presence = await this.relay.presence();
@@ -114,7 +136,7 @@ export class LiveState extends EventEmitter {
       } catch {
         this.#relayOk = false;
       }
-      const next = computeChannels(rooms, presence);
+      const next = computeChannels(rooms, presence, publishedAt);
       for (const r of rooms) {
         const c = next.get(r.code)!;
         const prev = this.#channels.get(r.code);

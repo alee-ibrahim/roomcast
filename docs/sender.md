@@ -22,15 +22,16 @@ numbers and positions.
 
 A room owns the link (`/s/<code>`), the QR code, the PIN and the viewers; machines are assigned to a room in the admin
 (Rooms, or the machine page → Room). Several machines can be in one room, e.g. the PC behind an LED wall and the
-laptop a presenter brings: while both share, the one that started last is shown, and when it stops the other one is
-shown again. One printed QR per room is enough. A newly set-up PC gets its own room (1 PC = 1 room, no setup). From
+laptop a presenter brings: the one that started sharing last is shown (the server records when each publish was
+accepted, so every replica agrees and phones switch once). The device it took over stops sharing and its tray says
+"Taken over by …"; a PC with auto-start (the LED wall PC) waits instead and shows again as soon as the room is free. One printed QR per room is enough. A newly set-up PC gets its own room (1 PC = 1 room, no setup). From
 the tray, **Share to** ▸ shares into any room for this session (a visiting laptop needs no admin setup).
 
 Taking over: when you Start sharing, pick a screen or window, or choose **Share to** ▸ and another device is already
 live in that room, the tray asks first ("Committee Room 7 is showing COM-7-HEDY. Take over?", with Take over / Cancel, Cancel the default); Cancel
 leaves the other device on screen. No question in an empty room or when the live device is this PC (switching screens).
 "Start sharing automatically when Windows starts" never takes a room over: it waits until the room is free. A
-confirmed takeover works as before: the device that started last is shown.
+confirmed takeover: the device that started last is shown, and the one it replaced stops (or waits, with auto-start).
 
 The PIN and QR change every minute and a code works only until its minute ends. The QR window shows the expiry
 (countdown ring, "Expires in 42 s"), the tray's PIN line reads "PIN 7KPH · 42 s", and **Copy viewer link (valid N s)**

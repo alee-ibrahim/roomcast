@@ -295,7 +295,11 @@ export function viewerRoutes(deps: Deps) {
       body: sdp,
       headers: { "content-type": "application/sdp", authorization: `Bearer ${await publisherToken(deps, m)}` },
     });
-    if (res.ok) void live.refresh();
+    if (res.ok) {
+      // This machine now started sharing most recently: it is shown (src/live.ts), on every replica.
+      await db.query("update machines set published_at = now() where id = $1", [m.id]);
+      void live.refresh();
+    }
     return relayResponse(res);
   });
 
@@ -390,6 +394,9 @@ export function viewerRoutes(deps: Deps) {
       publishInto: null,
       overlay: m.overlay_enabled,
       isLive: live.isShown(m.code),
+      // Still publishing into the room, but another device started later and is on screen: the tray stops sharing and
+      // says "Taken over by …" (auto-start waits until the room is free again).
+      displacedBy: displacedBy(qrRoom ? live.get(qrRoom.code) : undefined, m.code, names),
       viewers: live.watching(m.code),
       // The QR (and pairing code) of the room people watch this machine in.
       qr: qrRoom ? qrInfo(cfg, qrRoom, await pinOf(db, qrRoom.id)) : null,
@@ -495,4 +502,14 @@ export function liveIn(
 ): { machine: string; code: string; self: boolean } | null {
   if (!ch?.online || !ch.source) return null;
   return { machine: names.get(ch.source) ?? ch.source, code: ch.source, self: ch.source === self };
+}
+
+/** The device that took the room over while this machine is still publishing into it, or null. */
+export function displacedBy(
+  ch: Pick<ChannelLive, "online" | "source" | "sharing"> | undefined,
+  self: string,
+  names: Map<string, string>,
+): { machine: string; code: string } | null {
+  if (!ch?.online || !ch.source || ch.source === self || !ch.sharing.includes(self)) return null;
+  return { machine: names.get(ch.source) ?? ch.source, code: ch.source };
 }

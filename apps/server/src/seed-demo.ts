@@ -3,6 +3,7 @@
  * latency test.
  *   DATABASE_URL=... tsx src/seed-demo.ts
  * SEED_DEVICE_TOKEN=rcd_...  registers that token as the auto-start machine "hall-pc" (latency CI publishes with it).
+ * SEED_DEVICE_TOKEN_2=rcd_... registers that token as "hall-laptop" (same room; the takeover test).
  * SEED_DISPLAY_KEY=...       sets that display key on room "hall-pc".
  * Pairing codes are fixed (rooms below) so screenshots and the latency test can pair: room hall-pc = 7KPH3D.
  */
@@ -149,6 +150,14 @@ if (process.env.SEED_DEVICE_TOKEN) {
     ids.get("hall-pc"),
     sha256(process.env.SEED_DEVICE_TOKEN),
     process.env.SEED_DEVICE_TOKEN.slice(0, 10),
+  ]);
+}
+// A second sender in the same room as hall-pc (takeover test).
+if (process.env.SEED_DEVICE_TOKEN_2) {
+  await db.query("update machines set token_hash = $2, token_prefix = $3, stats = null where id = $1", [
+    ids.get("hall-laptop"),
+    sha256(process.env.SEED_DEVICE_TOKEN_2),
+    process.env.SEED_DEVICE_TOKEN_2.slice(0, 10),
   ]);
 }
 if (process.env.SEED_DISPLAY_KEY) {
