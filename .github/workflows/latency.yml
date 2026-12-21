@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 45
     env:
       SEED_DEVICE_TOKEN: rcd_ci_publisher_token_0123456789abcdef
+      # a second sender in the same room (takeover.spec.ts)
+      SEED_DEVICE_TOKEN_2: rcd_ci_publisher_token_2_0123456789abcd
       LIVEKIT_API_KEY: ci-key
       LIVEKIT_API_SECRET: ci-livekit-secret-0123456789-abcdefghij
       LK_VERSION: "3.0.1"

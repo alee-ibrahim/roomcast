@@ -60,6 +60,7 @@ struct Stream {
     room: Option<String>,
     stop: Arc<AtomicBool>,
     handle: JoinHandle<()>,
+    started: Instant,
 }
 
 fn start_stream(cfg: &Config, target: Target, shared: &Arc<Shared>) -> Stream {
@@ -69,7 +70,7 @@ fn start_stream(cfg: &Config, target: Target, shared: &Arc<Shared>) -> Stream {
         .name("pipeline".into())
         .spawn(move || pipeline::run(c, t, s, st))
         .expect("spawn pipeline");
-    Stream { target, room: cfg.share_room.clone(), stop, handle }
+    Stream { target, room: cfg.share_room.clone(), stop, handle, started: Instant::now() }
 }
 
 fn stop_stream(stream: Option<Stream>) {
@@ -644,6 +645,8 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
     // A person just asked for this share (Start, a screen or window, Share to): ask before taking a room another
     // device is live in. Auto-start and update resumes never ask; they wait until the room is free.
     let mut user_asked = false;
+    // Another device took the room over (server says so): we stopped, and the tray says by whom until the next share.
+    let mut taken_over: Option<String> = None;
     let mut share_to_items: Vec<(CheckMenuItem, Option<String>)> = Vec::new();
     let mut listed_rooms: Vec<(String, String)> = Vec::new();
     // "Start sharing automatically" clicked in the tray: honoured until the server's setting catches up.
@@ -903,6 +906,25 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
             item.set_checked(*code == share_to);
         }
 
+        // Taken over: another device started sharing into this room later and is on screen. Stop publishing (one clean
+        // switch for the viewers, no hidden second stream) and say so in the tray. Auto-start keeps its share and
+        // waits until the room is free again (see takeover::decide); a person's share ends. The first seconds of our
+        // own share are ignored (a replica may not have seen our publish yet).
+        if let (Some(s), Some(d)) = (&stream, &device) {
+            if let Some(by) = d.displaced_by.as_ref().filter(|_| s.started.elapsed() > Duration::from_secs(10)) {
+                tracing::info!("taken over by {}; sharing stopped", by.machine);
+                taken_over = Some(by.machine.clone());
+                stop_stream(stream.take());
+                if !auto_start {
+                    share = None;
+                }
+                user_asked = false;
+            }
+        }
+        if user_asked {
+            taken_over = None;
+        }
+
         // About to start publishing into a room (nothing streaming yet, or a different room): is another device live
         // there? Ask the person who clicked; auto-start waits. Switching screens in the same room needs no question.
         let mut hold = false;
@@ -968,7 +990,10 @@ pub fn run(updated_from: Option<String>) -> Result<()> {
         // --- status line, PIN line, tooltip and icon ---
         let (label, color) = match (&cfg, &stream, &status) {
             (None, _, _) => ("Not set up yet".to_string(), [239, 68, 68]),
-            (_, None, _) => ("Not sharing".to_string(), grey),
+            (_, None, _) => match &taken_over {
+                Some(by) => (format!("Taken over by {by}"), grey),
+                None => ("Not sharing".to_string(), grey),
+            },
             (_, Some(_), Status::Streaming) => {
                 match device.as_ref().and_then(|d| d.share_room.as_ref().or(d.room.as_ref())) {
                     Some(r) => (format!("LIVE in {} · {viewers} watching", r.name), [239, 68, 68]),

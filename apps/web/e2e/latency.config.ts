@@ -6,7 +6,7 @@ import { defineConfig } from "@playwright/test";
  */
 export default defineConfig({
   testDir: ".",
-  testMatch: ["latency.spec.ts", "sharpness.spec.ts"],
+  testMatch: ["latency.spec.ts", "sharpness.spec.ts", "takeover.spec.ts"],
   fullyParallel: false,
   timeout: 30 * 60_000,
   workers: 1,

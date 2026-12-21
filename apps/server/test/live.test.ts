@@ -3,7 +3,7 @@ import { randomCode, qrInfo, sessionValid } from "../src/channels.ts";
 import { loadConfig } from "../src/config.ts";
 import { computeChannels } from "../src/live.ts";
 import { type LkRoomPresence, summarize } from "../src/livekit.ts";
-import { liveIn } from "../src/routes/viewer.ts";
+import { displacedBy, liveIn } from "../src/routes/viewer.ts";
 
 const rooms = [
   { id: "1", code: "hall", epoch: 1 },
@@ -133,5 +133,46 @@ describe("who is live in a room (tray takeover question)", () => {
     expect(liveIn(undefined, "lap7", names)).toBeNull();
     expect(liveIn({ online: false, source: "com7" }, "lap7", names)).toBeNull();
     expect(liveIn({ online: true, source: null }, "lap7", names)).toBeNull();
+  });
+});
+
+describe("takeover: one clean switch", () => {
+  const pres = (pubs: { code: string; joinedAt: number }[]) =>
+    new Map<string, LkRoomPresence>([["c-hall", { publishers: pubs.map((p) => ({ ...p, layers: 2 })), viewers: new Map() }]]);
+  it("is the same whatever order LiveKit lists the publishers in (same join second)", () => {
+    const a = computeChannels(rooms, pres([{ code: "demo-pc", joinedAt: 100 }, { code: "demo-laptop", joinedAt: 100 }]));
+    const b = computeChannels(rooms, pres([{ code: "demo-laptop", joinedAt: 100 }, { code: "demo-pc", joinedAt: 100 }]));
+    expect(a.get("hall")?.source).toBe(b.get("hall")?.source);
+  });
+  it("follows the server's publish time over LiveKit's join time, on every replica", () => {
+    // The PC re-joined LiveKit with an old entry still listed; it published after the laptop.
+    const pub = new Map([
+      ["demo-laptop", 1_000_000],
+      ["demo-pc", 1_010_000],
+    ]);
+    const lists = [
+      [{ code: "demo-pc", joinedAt: 900 }, { code: "demo-laptop", joinedAt: 1000 }],
+      [{ code: "demo-laptop", joinedAt: 1000 }, { code: "demo-pc", joinedAt: 1010 }, { code: "demo-pc", joinedAt: 900 }],
+    ];
+    for (const l of lists) {
+      const ch = computeChannels(rooms, pres(l), pub).get("hall")!;
+      expect(ch.source).toBe("demo-pc");
+      expect(ch.sharing).toEqual(["demo-pc", "demo-laptop"]);
+    }
+  });
+});
+
+describe("displaced device (tray stops and says who took over)", () => {
+  const names = new Map([["demo-laptop", "DEMO-LAPTOP"]]);
+  it("names the newer device on screen while this one still publishes", () => {
+    expect(displacedBy({ online: true, source: "demo-laptop", sharing: ["demo-laptop", "demo-pc"] }, "demo-pc", names)).toEqual({
+      machine: "DEMO-LAPTOP",
+      code: "demo-laptop",
+    });
+  });
+  it("is null when this device is shown, not publishing, or nothing is live", () => {
+    expect(displacedBy({ online: true, source: "demo-pc", sharing: ["demo-pc", "demo-laptop"] }, "demo-pc", names)).toBeNull();
+    expect(displacedBy({ online: true, source: "demo-laptop", sharing: ["demo-laptop"] }, "demo-pc", names)).toBeNull();
+    expect(displacedBy(undefined, "demo-pc", names)).toBeNull();
   });
 });
